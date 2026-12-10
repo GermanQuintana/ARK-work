@@ -24,6 +24,8 @@ before(async()=>{
     res.setHeader('Content-Type','application/json');
     if(req.url==='/ark/rest/auth/signin'){
       const body=JSON.parse(Buffer.concat(chunks).toString());
+      if(body.tenant==='RATE-LIMITED'){res.writeHead(429,{'Retry-After':'60'});res.end('{}');return;}
+      if(body.tenant==='FORBIDDEN'){res.writeHead(403);res.end('{}');return;}
       if(body.password!=='fake-password'){res.writeHead(401);res.end('{}');return;}
       res.end(JSON.stringify({accessToken:'ARK-'+body.tenant,refreshToken:'fake'}));return;
     }
@@ -292,5 +294,28 @@ test('write tools remain disabled by server policy even when requested and conse
     if(connected)await connected.close();
     await new Promise(resolve=>socket.close(resolve));
     isolated.close();
+  }
+});
+
+test('login distinguishes upstream throttling and missing permissions',async()=>{
+  const savedBase=base,savedClient=clientInfo;
+  const localBase=new URL(`http://127.0.0.1:${await freePort()}`);
+  const isolated=createApp({publicUrl:localBase,arkUrl:ark,encryptionKey:randomBytes(32),dbPath:':memory:',redirects:new Set([callback]),allowLocalHttp:true});
+  const localListener=isolated.app.listen(Number(localBase.port),'127.0.0.1');
+  await new Promise(r=>localListener.once('listening',r));
+  try{
+    base=localBase;
+    const registration=await jsonPost(new URL('/register',base),{redirect_uris:[callback],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']});
+    assert.equal(registration.status,201);clientInfo=await registration.json();
+    for(const [tenant,status] of [['RATE-LIMITED',429],['FORBIDDEN',403]]){
+      const flow=await begin();
+      const response=await formPost(flow.login,{tenant,username:'test-user',password:'fake-password',csrf:flow.csrf},{Cookie:flow.cookie,Origin:base.origin});
+      assert.equal(response.status,status);
+      if(status===429)assert.equal(response.headers.get('retry-after'),'60');
+      assert.doesNotMatch(await response.text(),/fake-password/);
+    }
+  }finally{
+    base=savedBase;clientInfo=savedClient;
+    await new Promise(r=>localListener.close(r));isolated.close();
   }
 });

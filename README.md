@@ -2,7 +2,7 @@
 
 Versión web de la integración con ARK Gestión Veterinaria para **ChatGPT Work**. Servidor MCP remoto por HTTPS, OAuth con PKCE y skills de clínica, almacén y compras. No requiere Node.js en el ordenador de cada usuario.
 
-**El paquete y el servidor están en la versión 0.2.1.** Comprueba la versión que ejecuta tu VPS en `/healthz`. La actualización de GitHub requiere un despliegue en el servidor antes de aparecer en las herramientas de ChatGPT.
+**El paquete y el servidor están en la versión 0.2.2.** Comprueba la versión que ejecuta tu VPS en `/healthz`. La actualización de GitHub requiere un despliegue en el servidor antes de aparecer en las herramientas de ChatGPT.
 
 ## Qué hace
 
@@ -93,3 +93,7 @@ El circuito completo de conciliación de albaranes, anotación de condiciones, v
 - [Conciliación de facturas](plugin/skills/ark-conciliar-facturas/SKILL.md): verifica albaranes vinculados, forma de pago, vencimientos y cobros o pagos existentes.
 
 El alta general de catálogo, el guardado de albaranes de venta y el registro de cobros de clientes usan la interfaz de ARK si la conexión no expone esas escrituras. La revisión de facturas de proveedor reutiliza las herramientas MCP documentadas en [Facturas de proveedor y escritura clínica](docs/FACTURAS-PROVEEDORES-Y-ESCRITURA.md).
+
+## Compatibilidad de la API
+
+Consulta el [registro técnico de compatibilidad y mantenimiento](docs/API-COMPATIBILITY.md).
