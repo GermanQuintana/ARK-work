@@ -1,0 +1,13 @@
+{
+  "source": "https://github.com/GermanQuintana/ark-vet",
+  "revision": "aa6e0c65f1bcc7b314dc7bc8d5cba6e3bc9f12f9",
+  "target": "plugin/skills",
+  "skills": [
+    {
+      "name": "ark-crear-productos"
+    },
+    {
+      "name": "precios-proveedores"
+    }
+  ]
+}
