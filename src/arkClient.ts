@@ -32,10 +32,35 @@ export class ArkError extends Error {
     message: string,
     readonly status: number,
     readonly body?: unknown,
+    readonly retryAfter?: string,
   ) {
     super(message);
     this.name = "ArkError";
   }
+}
+
+// Do not expose upstream bodies, paths or credentials in tool messages.
+export function arkErrorMessage(err: ArkError): string {
+  const wait = err.retryAfter ? ` Retry-After: ${err.retryAfter}.` : "";
+  switch (err.status) {
+    case 400: return "ARK (400): datos no válidos. Revisa el documento, centro, terminal y referencias antes de volver a confirmar.";
+    case 401: return "ARK (401): autenticación no válida. Comprueba la conexión y las credenciales; no insistas automáticamente.";
+    case 403: return "ARK (403): permiso insuficiente. Pide al administrador de la clínica que revise en Usuarios los permisos de lectura/escritura del tipo de dato.";
+    case 404: return "ARK (404): registro o ruta no encontrado. Comprueba el identificador y la disponibilidad; no equivale a una lista vacía.";
+    case 409: return "ARK (409): conflicto de datos o concurrencia. Consulta de nuevo el estado y la versión; realiza otra vista previa y confirma antes de escribir. No reintentes automáticamente.";
+    case 429: return "ARK (429): demasiados intentos. Espera el plazo indicado por ARK y no reintentes automáticamente." + wait;
+    case 0: return "ARK: conexión interrumpida. Si era una escritura, comprueba si se guardó antes de repetirla.";
+    default: return `ARK (${err.status}): no se pudo completar la operación. Revisa el estado antes de repetir.`;
+  }
+}
+
+// Only accept the two HTTP Retry-After formats, never arbitrary upstream text.
+function retryAfter(res: Response): string | undefined {
+  const value = res.headers.get("retry-after")?.trim();
+  if (!value) return undefined;
+  if (/^\d{1,10}$/.test(value)) return value;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? new Date(date).toUTCString() : undefined;
 }
 
 export class ArkClient {
@@ -63,13 +88,14 @@ export class ArkClient {
         username: this.cfg.username,
         password: this.cfg.password,
       }),
-    });
+    }, 1);
     if (!res.ok) {
       const body = await res.text();
       throw new ArkError(
         `Fallo de autenticación (${res.status}). Revisa ARK_TENANT / ARK_USERNAME / ARK_PASSWORD.`,
         res.status,
         body,
+        retryAfter(res),
       );
     }
     const data = (await res.json()) as SigninResponse;
@@ -148,6 +174,7 @@ export class ArkClient {
         `ARK ${method} ${path} respondió ${res.status}`,
         res.status,
         parsed,
+        retryAfter(res),
       );
     }
     return parsed;

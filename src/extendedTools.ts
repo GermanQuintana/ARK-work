@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { ArkClient, ArkError } from './arkClient.js';
+import { ArkClient, ArkError, arkErrorMessage } from './arkClient.js';
 import { conciliarFactura, prepararPago, huella, fechaValida, fechaMadrid, type Entity } from './proveedores.js';
 
 export const EXTENDED_WRITE_TOOLS = ['ark_anotar_factura_proveedor', 'ark_registrar_pago_proveedor', 'ark_actualizar_visita'];
@@ -16,7 +16,7 @@ const facturaSchema = z.object({
 const ctx = { idTerminal: id, idEmpleado: id.optional(), centroEsperado: z.string().optional(),
   confirmar: z.boolean().default(false), huellaEsperada: z.string().length(64).optional() };
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] });
-const fail = (e: unknown) => ({ ...ok({ error: e instanceof ArkError ? `ARK respondió ${e.status}. Revisa la operación antes de repetir.` : e instanceof Error ? e.message : 'No se pudo completar la operación.' }), isError: true });
+const fail = (e: unknown) => ({ ...ok({ error: e instanceof ArkError ? arkErrorMessage(e) : e instanceof Error ? e.message : 'No se pudo completar la operación.' }), isError: true });
 const normalize = (s: string) => s.normalize('NFKC').trim().toLocaleLowerCase('es');
 async function mapLimit<T, R>(values: T[], fn: (v: T) => Promise<R>): Promise<R[]> {
   const result: R[] = [];

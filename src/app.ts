@@ -8,7 +8,7 @@ import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middlew
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { Store, hash } from './store.js';
 import { WorkAuth, READ, WRITE } from './auth.js';
-import { ArkClient, type ArkConfig } from './arkClient.js';
+import { ArkClient, ArkError, type ArkConfig } from './arkClient.js';
 import { createArkServer } from './tools.js';
 
 export interface Settings {
@@ -68,7 +68,16 @@ export function createApp(settings:Settings, verifyArk=async(config:ArkConfig)=>
       const redirect=auth.complete(flow,config,typeof company?.nombre==='string'?company.nombre:'Clínica ARK',settings.enableWrites===true && req.body.write==='yes');
       res.clearCookie('ark_work_flow',{path:'/login',httpOnly:true,secure:settings.publicUrl.protocol==='https:',sameSite:'lax'});
       res.redirect(redirect);
-    } catch {
+    } catch (error) {
+      if (error instanceof ArkError && error.status === 429) {
+        if (error.retryAfter) res.set('Retry-After', error.retryAfter);
+        res.status(429).send(page('Demasiados intentos','<h1>Espera antes de volver a conectar</h1><p>ARK ha limitado los intentos de acceso. Respeta el plazo de espera indicado por ARK y, si ha caducado la autorización, vuelve a conectar desde ChatGPT.</p>'));
+        return;
+      }
+      if (error instanceof ArkError && error.status === 403) {
+        res.status(403).send(page('Permiso insuficiente','<h1>ARK ha denegado el acceso</h1><p>Solicita al administrador de la clínica que revise los permisos del usuario, incluido el acceso de lectura a los datos de empresa.</p>'));
+        return;
+      }
       res.status(401).send(page('Acceso no verificado',`<h1>No se pudo verificar el acceso</h1><p>Revisa el código de empresa, el usuario y la contraseña, y comprueba la conexión con ARK.</p><a href="/login?flow=${encodeURIComponent(flow)}">Volver a intentarlo</a>`));
     }
   });
@@ -97,7 +106,7 @@ export function createApp(settings:Settings, verifyArk=async(config:ArkConfig)=>
     }
   });
   app.all('/mcp',(_req,res)=>res.status(405).set('Allow','POST').end());
-  app.get('/healthz',(_req,res)=>res.json({status:'ok',service:'ark-work',version:'0.2.1'}));
+  app.get('/healthz',(_req,res)=>res.json({status:'ok',service:'ark-work',version:'0.2.2'}));
   app.get('/',(_req,res)=>res.send(page('ARK Work','<h1>ARK Work</h1><p>Conecta tu clínica con ChatGPT Work mediante un MCP remoto autenticado.</p><p>Para iniciar la conexión, añade este servidor desde Plugins de ChatGPT con la dirección HTTPS de este servicio seguida de <b>/mcp</b>.</p><p><a href="https://github.com/GermanQuintana/ARK-work">Código y documentación</a></p>')));
   app.use((_error:unknown,_req:Request,res:Response,_next:unknown)=>{if(!res.headersSent)res.status(400).json({error:'Solicitud no válida'});});
   const prune=setInterval(()=>store.prune(),3600_000);prune.unref();

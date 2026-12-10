@@ -1,7 +1,7 @@
 // Registry adapted from GermanQuintana/ark-vet 0.5.0; request-scoped credentials.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { ArkClient, ArkError, type ArkConfig } from './arkClient.js';
+import { ArkClient, ArkError, arkErrorMessage, type ArkConfig } from './arkClient.js';
 import { construirCompra, type EntradaCompra } from './compra.js';
 import { registerExtendedTools, EXTENDED_WRITE_TOOLS } from './extendedTools.js';
 
@@ -9,7 +9,7 @@ export function createArkServer(config: ArkConfig, allowWrites = false) {
 const client = new ArkClient(config);
 const writeCtx = { username: config.username, idTerminal: undefined as number | undefined, idEmpleado: undefined as number | undefined };
 const server = new McpServer(
-  { name: "ark-work", version: "0.2.1" },
+  { name: "ark-work", version: "0.2.2" },
   {
     instructions:
       "ARK contiene datos reales de producción. Las consultas son de solo lectura. " +
@@ -108,7 +108,7 @@ function preview(method: string, path: string, query: unknown, body: unknown): T
 function fail(err: unknown): ToolResult {
   const msg =
     err instanceof ArkError
-      ? `Error ARK (${err.status}): no se pudo completar la operación.`
+      ? arkErrorMessage(err)
       : 'Error interno de la operación. Consulta los registros técnicos sin datos sensibles.';
   return { content: [{ type: "text", text: msg }], isError: true };
 }
@@ -728,7 +728,7 @@ server.registerTool(
   {
     title: "Enviar recordatorios por email (ESCRITURA, con confirmación)",
     description:
-      "Envía por email una tanda de recordatorios a sus propietarios usando una plantilla de ARK. " +
+      "Envía por email una tanda de hasta 50 recordatorios a sus propietarios usando una plantilla de ARK. " +
       "Recibe las filas de ark_buscar_recordatorios_comunicacion y el id de plantilla " +
       "(ark_plantillas_email). SEGURIDAD: excluye automáticamente a quien no tiene email, no " +
       "permite comunicaciones o ya fue notificado por email. Por defecto NO envía: devuelve una " +
@@ -740,8 +740,8 @@ server.registerTool(
         .int()
         .describe("Id de la plantilla de email (de ark_plantillas_email)"),
       recordatorios: z
-        .array(filaRecordatorioComunicacion)
-        .describe("Filas de recordatorio a notificar (de ark_buscar_recordatorios_comunicacion)"),
+        .array(filaRecordatorioComunicacion).max(50)
+        .describe("Hasta 50 filas por petición, de ark_buscar_recordatorios_comunicacion"),
       confirmar: z
         .boolean()
         .default(false)
@@ -797,15 +797,16 @@ server.registerTool(
           excluidos,
         });
       }
-      const res = await client.putSearch(
+      const res = await client.put(
         "/emailOrders/sendRecordatoriosMascotaEmail",
         enviables,
         { idEmailTemplate },
       );
       return ok({
-        enviado: true,
+        peticionAceptada: true,
         idEmailTemplate,
-        enviados: enviables.length,
+        solicitados: enviables.length,
+        nota: "ARK puede omitir recordatorios ya enviados. Consulta su estado antes de volver a intentar; no se confirma la entrega individual.",
         excluidos,
         respuestaArk: res,
       });
@@ -1425,6 +1426,9 @@ server.registerTool(
       const { query, terminal } = resolverParams(idTerminal, idEmpleado);
       if (terminal === undefined)
         return fail(new Error("Falta idTerminal (pásalo o define ARK_TERMINAL_ID / usa ark_terminales)."));
+      if (pedido.id != null || pedido.version != null) {
+        return fail(new ArkError("Alta con identificador o versión existente", 400));
+      }
       const contextoCentro = await contextoCentroDeTerminal(terminal);
       validarCentroConfirmado(contextoCentro, centroEsperado, confirmar);
       if (!confirmar) return previewConCentro("POST", "/pedidos", query, pedido, contextoCentro);
