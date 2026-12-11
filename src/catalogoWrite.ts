@@ -8,6 +8,7 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  idEstado:id.optional(),
   idsRecordatorios:z.array(id).max(100).refine(v=>new Set(v).size===v.length,'Recordatorios duplicados').optional(),
 
   idTipoConsulta:id.nullable().optional(), idTipoPrueba:id.nullable().optional(),
@@ -124,7 +125,7 @@ function aplicarRelaciones(body:Obj,c:Partial<Cambios>,refs:Obj){
   }
 }
 function camposVerificables(o:Obj){
-  return {...precios(o),recordatorios:Array.isArray(o.recordatorios)?o.recordatorios.map(v=>idValido(objeto(v).id)).sort((a,b)=>a-b):null,...Object.fromEntries(relacionesClinicas.map(([,k])=>[k,o[k]==null?null:objeto(o[k]).id])),...Object.fromEntries(camposFicha.map(k=>[k,k==='actualizacionAutomaticaTarifa'?(o[k]??false):(o[k]??null)])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
+  return {...precios(o),idEstado:objeto(o.estado).id,recordatorios:Array.isArray(o.recordatorios)?o.recordatorios.map(v=>idValido(objeto(v).id)).sort((a,b)=>a-b):null,...Object.fromEntries(relacionesClinicas.map(([,k])=>[k,o[k]==null?null:objeto(o[k]).id])),...Object.fromEntries(camposFicha.map(k=>[k,k==='actualizacionAutomaticaTarifa'?(o[k]??false):(o[k]??null)])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
     fabricante:o.fabricante==null?null:objeto(o.fabricante).id,
     ivaCompra:o.tipoGravamenCompra==null?null:objeto(o.tipoGravamenCompra).id,
     ivaVentaId:o.tipoGravamenVenta==null?null:objeto(o.tipoGravamenVenta).id,
@@ -140,9 +141,10 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
   const o=objeto(raw);
   if(idValido(o.id)!==fila.idArticulo)throw new Error('Identidad no coincide');
   const antes=vista(o);
-  if(objeto(o.estado).estado!=='Activo')throw new Error('Artículo no activo');
+  if(objeto(o.estado).estado!=='Activo'&&!(fila.cambios.idEstado!==undefined&&Object.keys(fila.cambios).length===1))throw new Error('Artículo no activo: solo se admite cambio explícito de estado');
   if(antes.unidadesVenta<1||antes.ivaVenta<0||antes.ivaVenta>1||antes.ultimoPrecioCompra<0)throw new Error('Coste, IVA o unidades no válidos');
   const cambio=cambios.parse(fila.cambios);
+  if(cambio.idEstado!==undefined&&Object.keys(cambio).length!==1)throw new Error('Cambiar estado en una operación independiente');
   const tocaPrecio=['ultimoPrecioCompraCentimos','pvp1Centimos','pvp2Centimos','pvp3Centimos','idIvaVenta','unidadesVenta'].some(k=>k in cambio);
   if(tocaPrecio&&o.bloqueoPVP!==false)throw new Error('PVP bloqueado o estado de bloqueo desconocido');
   // El cliente oficial edita el objeto obtenido por GET, reduce las relaciones
@@ -162,7 +164,7 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
     const v=cambio[`pvp${n}Centimos`];
     if(v!==undefined)tarifa[`pvp${n}`]=v/100;
   }
-  for(const [input,key] of [['idFamilia','familia'],['idSubFamilia','subFamilia'],['idTipo','tipo'],['idProveedor','proveedor'],['idFabricante','fabricante'],['idIvaCompra','tipoGravamenCompra'],['idIvaVenta','tipoGravamenVenta']] as const){
+  for(const [input,key] of [['idEstado','estado'],['idFamilia','familia'],['idSubFamilia','subFamilia'],['idTipo','tipo'],['idProveedor','proveedor'],['idFabricante','fabricante'],['idIvaCompra','tipoGravamenCompra'],['idIvaVenta','tipoGravamenVenta']] as const){
     const value=cambio[input];
     if(value===undefined)continue;
     if(value===null){body[key]=null;continue;}
@@ -263,6 +265,10 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
   async function preparar(f:Fila){
     const c=f.cambios, refs:Obj=await resolverRelaciones(client,c);
     const original=objeto(await client.get('/articulos/'+f.idArticulo));
+    if(c.idEstado!==undefined){
+      if(Object.keys(c).length!==1)throw new Error('Cambiar estado en una operación independiente');
+      refs.estado=elegir(await client.get('/estadosArticulo'),c.idEstado);
+    }
     if(c.idFamilia!==undefined){
       refs.familia=objeto(await client.get('/familias/'+c.idFamilia));
     }
@@ -441,7 +447,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
   },async a=>operar([{idArticulo:a.idArticulo,cambios:a.cambios}],a));
   server.registerTool('ark_actualizar_articulos_masivo',{
     title:'Actualizar catálogo por tandas',
-    description:'Hasta 20 IDs distintos con cambios acotados de nombres, último coste y PVP finales. Previsualiza toda la tanda; aplica secuencialmente y verifica. Se detiene ante conflicto o resultado incierto. No es atómico. No reintentar sin releer.',
+    description:'Hasta 20 IDs distintos con cambios de catálogo, referencias clínicas y tarifas; los cambios de estado deben ser individuales por ficha. Previsualiza toda la tanda; aplica secuencialmente y verifica. Se detiene ante conflicto o resultado incierto. No es atómico. No reintentar sin releer.',
     inputSchema:{filas:z.array(z.object({idArticulo:id,cambios}).strict()).min(1).max(20),...contexto}
   },async a=>operar(a.filas,a));
 }
