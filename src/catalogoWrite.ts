@@ -84,9 +84,9 @@ function precios(o:Obj) {
 }
 const camposFicha=['codigoEAN','controlStock','trazabilidad','stockMin','receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso','facturacionInmediata','bloqueoPVP','actualizacionAutomaticaTarifa'] as const;
 function validarReceta(o:Obj){
-  if(o.receta===true&&(!o.principioActivo||!o.tipoDispensacion||!o.tipoPrescripcion))throw new Error('Completa los datos de receta');
+  // Guardar una ficha no equivale a emitir una receta. Se permiten datos pendientes.
   if(o.receta===false&&(o.principioActivo||o.tipoDispensacion||o.tipoPrescripcion||o.codigoNacional||o.tratamientoAntibiotico||o.tipoTratamiento||o.viaAdministracion||o.posologia||o.indicacionClinica||o.advertenciasUso))throw new Error('Datos de receta incompatibles');
-  if(o.tratamientoAntibiotico&&(!o.receta||!o.tipoTratamiento||!o.viaAdministracion||!o.codigoNacional))throw new Error('Antibiótico: requiere receta, código nacional, tratamiento y vía');
+  if(o.tratamientoAntibiotico&&!o.receta)throw new Error('Antibiótico requiere configuración de receta');
   if(!o.tratamientoAntibiotico&&o.tipoTratamiento)throw new Error('Tipo de tratamiento sin antibiótico');
 }
 const relacionesClinicas=[
