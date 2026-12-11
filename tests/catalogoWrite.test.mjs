@@ -142,8 +142,10 @@ test('edición comercial: referencias obligatorias, IVA separado y conservación
   assert.deepEqual(p.body.tarifa,original.tarifa);
   assert.equal(original.proveedor.id,4);
 });
-test('receta: rechaza datos incompletos y permite configuración explícita coherente',()=>{
-  assert.throws(()=>prepararEdicion(ficha(),{idArticulo:101,cambios:{receta:true}}));
+test('receta: permite ficha incompleta y configuración explícita coherente',()=>{
+  assert.equal(prepararEdicion(ficha(),{idArticulo:101,cambios:{receta:true}}).body.receta,true);
+  const parcial=prepararEdicion(ficha(),{idArticulo:101,cambios:{receta:true,tipoDispensacion:'DISPENSACION',tipoPrescripcion:'ORDINARIA'}});
+  assert.equal(parcial.body.tipoPrescripcion,'ORDINARIA');
   const cambios={receta:true,principioActivo:'Principio ficticio',tipoDispensacion:'DISPENSACION',tipoPrescripcion:'ORDINARIA',tratamientoAntibiotico:true,tipoTratamiento:'TERAPEUTICO',viaAdministracion:'ORAL',codigoNacional:123,caducidadDias:5,posologia:'Texto de prueba',indicacionClinica:'Texto ficticio',advertenciasUso:'Texto ficticio'};
   const p=prepararEdicion(ficha(),{idArticulo:101,cambios});
   for(const [k,v] of Object.entries(cambios))assert.equal(p.body[k],v);
