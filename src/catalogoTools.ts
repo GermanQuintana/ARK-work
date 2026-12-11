@@ -28,10 +28,60 @@ const fila = z.object({
 }).strict();
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data) }] });
 
+
+// Proyección explícita: nunca devolver objetos anidados completos (el proveedor
+// puede contener credenciales, contactos, datos bancarios o notas privadas).
+type Obj = Record<string, unknown>;
+function objeto(v: unknown): Obj | null {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null;
+}
+function campos(v: unknown, keys: readonly string[]): Obj | null {
+  const o = objeto(v);
+  if (!o) return null;
+  const r: Obj = {};
+  for (const key of keys) {
+    const x = o[key];
+    if (x === null || typeof x === 'string' || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x))) r[key] = x;
+  }
+  return r;
+}
+export function proyectarArticulo(v: unknown): Obj {
+  const o = objeto(v);
+  if (!o || !Number.isSafeInteger(o.id) || Number(o.id) <= 0) throw new Error('Respuesta de artículo no reconocida.');
+  const familia = objeto(o.familia);
+  return {
+    ...campos(o, ['id','version','codigo','codigoProveedor','codigoEAN','descripcion','descripcionExterna','fechaAlta','fechaBaja','fechaUltimaModificacion','especial','controlStock','stockMin','unidadesVenta','trazabilidad','facturacionInmediata','bloqueoPVP','precioMedioCompra','ultimoPrecioCompra','actualizacionAutomaticaTarifa','receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias']),
+    familia: campos(o.familia,['id','nombre','version']),
+    seccion: campos(familia?.seccion,['id','nombre','version']),
+    subFamilia: campos(o.subFamilia,['id','nombre','version']),
+    proveedor: campos(o.proveedor,['id','nombre','nombreCompleto','version']),
+    fabricante: campos(o.fabricante,['id','nombre','version']),
+    estado: campos(o.estado,['id','estado']),
+    tipo: campos(o.tipo,['id','nombre']),
+    tipoGravamenCompra: campos(o.tipoGravamenCompra,['id','tipo','tasaGravamen','recargoEquivalencia']),
+    tipoGravamenVenta: campos(o.tipoGravamenVenta,['id','tipo','tasaGravamen','recargoEquivalencia']),
+    tarifa: campos(o.tarifa,['id','version','pvp1','pvp2','pvp3','pvpBI1','pvpBI2','pvpBI3','margen1','margen2','margen3']),
+  };
+}
+
 export function registerCatalogoTools(server: McpServer, client: ArkClient) {
+  server.registerTool('ark_ficha_articulo', {
+    title: 'Ficha de catálogo por ID',
+    description: 'Consulta por ID interno, no código comercial. Devuelve campos de catálogo, coste, IVA, unidades, stock, prescripción y tres tarifas con sus versiones. Omite observaciones libres, contactos y otros datos anidados innecesarios. No modifica nada; un precio medio o último de compra no acredita por sí solo el coste efectivo ni el margen histórico.',
+    inputSchema: { idArticulo: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) },
+  }, async ({ idArticulo }) => {
+    try {
+      const articulo = proyectarArticulo(await client.get('/articulos/' + idArticulo));
+      if (articulo.id !== idArticulo) throw new Error('ID de respuesta no coincide.');
+      return ok(articulo);
+    } catch (e) {
+      return { ...ok({ error: e instanceof ArkError ? arkErrorMessage(e) : 'Ficha no disponible o identidad no verificada.' }), isError: true };
+    }
+  });
+
   server.registerTool('ark_fichas_articulos_por_ean', {
     title: 'Consultar artículos por varios EAN',
-    description: 'Consulta hasta 20 EAN usando el endpoint ya disponible de búsqueda exacta por código de barras. Preserva ceros iniciales. Devuelve cada respuesta individual y distingue errores de respuestas vacías. No garantiza una ficha completa ni exhaustividad del catálogo.',
+    description: 'Consulta hasta 20 EAN usando el endpoint ya disponible de búsqueda exacta por código de barras. Preserva ceros iniciales. Devuelve campos de catálogo seleccionados por cada EAN y distingue errores de respuestas vacías; omite notas libres y datos privados de proveedor. No garantiza una ficha completa ni exhaustividad del catálogo.',
     inputSchema: { codigosEAN: z.array(z.string().trim().min(1).max(64)).min(1).max(20) },
   }, async ({ codigosEAN }) => {
     if (new Set(codigosEAN).size !== codigosEAN.length)
@@ -42,7 +92,7 @@ export function registerCatalogoTools(server: McpServer, client: ArkClient) {
       try {
         const articulo = await client.get('/articulos/findArticuloByCodigoEAN', { codigoEAN });
         const sinDatos = articulo == null || articulo === '' || (Array.isArray(articulo) && articulo.length === 0);
-        filas.push({ codigoEAN, estado: sinDatos ? 'sin_datos' : 'respuesta_recibida', articulo: articulo ?? null });
+        filas.push({ codigoEAN, estado: sinDatos ? 'sin_datos' : 'respuesta_recibida', articulo: sinDatos ? null : proyectarArticulo(articulo) });
       } catch (e) {
         filas.push({ codigoEAN, estado: 'error', error: e instanceof ArkError ? arkErrorMessage(e) : 'Error interno de consulta.' });
         if (e instanceof ArkError && [401,403,429].includes(e.status)) {
