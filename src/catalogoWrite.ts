@@ -8,6 +8,10 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  idFamilia:id.optional(), idSubFamilia:id.nullable().optional(), idTipo:id.optional(),
+  codigoEAN:z.string().regex(/^\d{8,13}$/).nullable().optional(),
+  controlStock:z.boolean().optional(), trazabilidad:z.boolean().optional(),
+  stockMin:z.number().int().min(0).max(1000000).optional(), unidadesVenta:z.number().int().min(1).max(1000000).optional(),
   receta:z.boolean().optional(), principioActivo:z.string().trim().min(1).max(2048).nullable().optional(),
   tipoDispensacion:z.enum(['DISPENSACION','NO_DISPENSACION','BOTIQUIN']).nullable().optional(),
   tipoPrescripcion:z.enum(['ORDINARIA','EXCEPCIONAL']).nullable().optional(),
@@ -72,7 +76,7 @@ function precios(o:Obj) {
     ivaVenta:num(objeto(o.tipoGravamenVenta).tasaGravamen),
     pvp1:num(t.pvp1),pvp2:num(t.pvp2),pvp3:num(t.pvp3)};
 }
-const camposFicha=['receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso','facturacionInmediata','bloqueoPVP','actualizacionAutomaticaTarifa'] as const;
+const camposFicha=['codigoEAN','controlStock','trazabilidad','stockMin','receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso','facturacionInmediata','bloqueoPVP','actualizacionAutomaticaTarifa'] as const;
 function validarReceta(o:Obj){
   if(o.receta===true&&(!o.principioActivo||!o.tipoDispensacion||!o.tipoPrescripcion))throw new Error('Completa los datos de receta');
   if(o.receta===false&&(o.principioActivo||o.tipoDispensacion||o.tipoPrescripcion||o.codigoNacional||o.tratamientoAntibiotico||o.tipoTratamiento||o.viaAdministracion||o.posologia||o.indicacionClinica||o.advertenciasUso))throw new Error('Datos de receta incompatibles');
@@ -80,7 +84,7 @@ function validarReceta(o:Obj){
   if(!o.tratamientoAntibiotico&&o.tipoTratamiento)throw new Error('Tipo de tratamiento sin antibiótico');
 }
 function camposVerificables(o:Obj){
-  return {...precios(o),...Object.fromEntries(camposFicha.map(k=>[k,o[k]??null])),proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
+  return {...precios(o),...Object.fromEntries(camposFicha.map(k=>[k,o[k]??null])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
     fabricante:o.fabricante==null?null:objeto(o.fabricante).id,
     ivaCompra:o.tipoGravamenCompra==null?null:objeto(o.tipoGravamenCompra).id,
     ivaVentaId:o.tipoGravamenVenta==null?null:objeto(o.tipoGravamenVenta).id,
@@ -99,7 +103,7 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
   if(objeto(o.estado).estado!=='Activo')throw new Error('Artículo no activo');
   if(antes.unidadesVenta<1||antes.ivaVenta<0||antes.ivaVenta>1||antes.ultimoPrecioCompra<0)throw new Error('Coste, IVA o unidades no válidos');
   const cambio=cambios.parse(fila.cambios);
-  const tocaPrecio=['ultimoPrecioCompraCentimos','pvp1Centimos','pvp2Centimos','pvp3Centimos','idIvaVenta'].some(k=>k in cambio);
+  const tocaPrecio=['ultimoPrecioCompraCentimos','pvp1Centimos','pvp2Centimos','pvp3Centimos','idIvaVenta','unidadesVenta'].some(k=>k in cambio);
   if(tocaPrecio&&o.bloqueoPVP!==false)throw new Error('PVP bloqueado o estado de bloqueo desconocido');
   // El cliente oficial edita el objeto obtenido por GET, reduce las relaciones
   // indicadas a referencias por id y modifica solo tarifa.pvp1/2/3.
@@ -118,17 +122,22 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
     const v=cambio[`pvp${n}Centimos`];
     if(v!==undefined)tarifa[`pvp${n}`]=v/100;
   }
-  for(const [input,key] of [['idProveedor','proveedor'],['idFabricante','fabricante'],['idIvaCompra','tipoGravamenCompra'],['idIvaVenta','tipoGravamenVenta']] as const){
+  for(const [input,key] of [['idFamilia','familia'],['idSubFamilia','subFamilia'],['idTipo','tipo'],['idProveedor','proveedor'],['idFabricante','fabricante'],['idIvaCompra','tipoGravamenCompra'],['idIvaVenta','tipoGravamenVenta']] as const){
     const value=cambio[input];
     if(value===undefined)continue;
     if(value===null){body[key]=null;continue;}
     const r=objeto(referencias[key]);
     if(r.id!==value)throw new Error('Referencia no verificada');
-    body[key]=key==='proveedor'?{id:value}:r;
+    body[key]=['proveedor','familia','subFamilia'].includes(key)?{id:value}:r;
   }
   for(const key of ['codigoProveedor','observaciones'] as const)if(cambio[key]!==undefined)body[key]=cambio[key];
   if(body.codigoProveedor!=null&&body.proveedor==null)throw new Error('Código proveedor sin proveedor');
   for(const key of camposFicha)if(cambio[key]!==undefined)body[key]=cambio[key];
+  if(cambio.unidadesVenta!==undefined)body.unidadesVenta=cambio.unidadesVenta;
+  if(['controlStock','trazabilidad','stockMin','unidadesVenta','idTipo','receta'].some(k=>k in cambio)){
+    if(body.controlStock===false&&(body.trazabilidad||body.stockMin!==0||body.unidadesVenta!==1))throw new Error('Sin control de stock: trazabilidad falsa, mínimo cero y unidades uno');
+    if(objeto(body.tipo).nombre==='Servicio'&&(body.controlStock||body.receta))throw new Error('Servicio con stock o receta no admitido');
+  }
   if(camposFicha.some(k=>k in cambio))validarReceta(body);
   const propuesto=precios(body);
   if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
@@ -205,6 +214,27 @@ function normalizar(s:string){return s.normalize('NFKC').trim().toLocaleLowerCas
 export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,identidad:{tenant:string;username:string}) {
   async function preparar(f:Fila){
     const c=f.cambios, refs:Obj={};
+    const original=objeto(await client.get('/articulos/'+f.idArticulo));
+    if(c.idFamilia!==undefined){
+      refs.familia=objeto(await client.get('/familias/'+c.idFamilia));
+    }
+    if(c.idFamilia!==undefined||c.idSubFamilia!==undefined){
+      const familia=c.idFamilia??idValido(objeto(original.familia).id);
+      const sub=c.idSubFamilia===undefined?(original.subFamilia==null?null:idValido(objeto(original.subFamilia).id)):c.idSubFamilia;
+      if(sub!==null){
+        const r=objeto(await client.get('/subFamilias/'+sub));
+        if(r.id!==sub||objeto(r.familia).id!==familia)throw new Error('Subfamilia incompatible');
+        refs.subFamilia=r;
+      }
+    }
+    if(c.idTipo!==undefined){
+      refs.tipo=elegir(await client.get('/tiposArticulo'),c.idTipo);
+      if(!['Producto','Servicio'].includes(String(objeto(refs.tipo).nombre)))throw new Error('Tipo no admitido');
+    }
+    if(c.codigoEAN!=null&&c.codigoEAN!==original.codigoEAN){
+      const exacto=await client.get('/articulos/findArticuloByCodigoEAN',{codigoEAN:c.codigoEAN});
+      if(exacto!==null&&exacto!==undefined&&exacto!==''&&!(Array.isArray(exacto)&&exacto.length===0))throw new Error('EAN existente o no verificable');
+    }
     if(c.idProveedor!=null)refs.proveedor=elegir(await client.get('/proveedores/findAllProveedorDTO'),c.idProveedor);
     if(c.idFabricante!=null)refs.fabricante=elegir(await client.get('/fabricantes'),c.idFabricante);
     if(c.idIvaCompra!==undefined||c.idIvaVenta!==undefined){
@@ -212,7 +242,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       if(c.idIvaCompra!==undefined)refs.tipoGravamenCompra=elegir(ivas,c.idIvaCompra);
       if(c.idIvaVenta!==undefined)refs.tipoGravamenVenta=elegir(ivas,c.idIvaVenta);
     }
-    return prepararEdicion(await client.get('/articulos/'+f.idArticulo),f,refs);
+    return prepararEdicion(original,f,refs);
   }
   async function operar(filas:Fila[],a:Contexto) {
     // Solo se autorizan tandas completas con IDs únicos. Ninguna escritura hasta
