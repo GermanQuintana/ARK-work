@@ -1,0 +1,67 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { ArkClient, ArkError, arkErrorMessage } from './arkClient.js';
+import { calcularTarifas } from './catalogo.js';
+
+const centimos = z.number().int().min(0).max(1000000000);
+const bp = z.number().int().min(0).max(10000);
+const paso = z.number().int().min(1).max(100);
+const politica = z.discriminatedUnion('modo', [
+  z.object({ modo: z.literal('no_modificar') }).strict(),
+  z.object({ modo: z.literal('margen'), margenBp: z.number().int().min(-100000).max(9999), pasoBiCentimos: paso }).strict(),
+  z.object({ modo: z.literal('pvp_final'), pvpCentimos: centimos }).strict(),
+  z.object({ modo: z.literal('coste_neto'), pasoBiCentimos: paso }).strict(),
+]);
+const fila = z.object({
+  referencia: z.string().trim().min(1).max(100),
+  costeCompraCentimos: centimos,
+  portesCompraCentimos: centimos,
+  unidadesVentaPorCompra: z.number().int().min(1).max(1000000),
+  descuentosBp: z.array(bp).max(5),
+  baseMargen: z.enum(['bruto','neto']),
+  ivaVentaBp: bp,
+  tarifas: z.tuple([politica, politica, politica]),
+}).strict();
+const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data) }] });
+
+export function registerCatalogoTools(server: McpServer, client: ArkClient) {
+  server.registerTool('ark_fichas_articulos_por_ean', {
+    title: 'Consultar artículos por varios EAN',
+    description: 'Consulta hasta 20 EAN usando el endpoint ya disponible de búsqueda exacta por código de barras. Preserva ceros iniciales. Devuelve cada respuesta individual y distingue errores de respuestas vacías. No garantiza una ficha completa ni exhaustividad del catálogo.',
+    inputSchema: { codigosEAN: z.array(z.string().trim().min(1).max(64)).min(1).max(20) },
+  }, async ({ codigosEAN }) => {
+    if (new Set(codigosEAN).size !== codigosEAN.length)
+      return { ...ok({ error: 'Hay códigos repetidos; elimina duplicados antes de consultar.' }), isError: true };
+    const filas: unknown[] = [];
+    // Secuencial: evita múltiples logins del cliente y respeta el backend sin keep-alive.
+    for (const codigoEAN of codigosEAN) {
+      try {
+        const articulo = await client.get('/articulos/findArticuloByCodigoEAN', { codigoEAN });
+        const sinDatos = articulo == null || articulo === '' || (Array.isArray(articulo) && articulo.length === 0);
+        filas.push({ codigoEAN, estado: sinDatos ? 'sin_datos' : 'respuesta_recibida', articulo: articulo ?? null });
+      } catch (e) {
+        filas.push({ codigoEAN, estado: 'error', error: e instanceof ArkError ? arkErrorMessage(e) : 'Error interno de consulta.' });
+        if (e instanceof ArkError && [401,403,429].includes(e.status)) {
+          const pendientes = codigosEAN.slice(filas.length);
+          for (const pendiente of pendientes) filas.push({ codigoEAN: pendiente, estado: 'no_consultado' });
+          break;
+        }
+      }
+    }
+    return ok({ consultados: filas, nota: 'Una respuesta vacía o un error no autorizan un alta automática. Verificar identidad, presentación y posibles inactivos.' });
+  });
+
+  server.registerTool('ark_preparar_tarifas', {
+    title: 'Calcular propuesta de tarifas de catálogo',
+    description: 'Calcula hasta 100 filas sin escribir ni consultar ARK. Importes enteros en céntimos, porcentajes en puntos básicos (21% = 2100), coste bruto o neto explícito, descuentos sucesivos y portes imputados por unidad de compra. Tres políticas independientes: no modificar, margen sobre venta (indicar margen histórico si fiable), PVP final explícito, o coste neto para personal. El paso de redondeo hacia arriba se aplica a la BI en modo margen/coste. No adivina IVA, unidades, descuentos, histórico ni campo de ARK; suministrarlos verificados.',
+    inputSchema: { filas: z.array(fila).min(1).max(100) },
+  }, async ({ filas }) => {
+    if (new Set(filas.map(f => f.referencia)).size !== filas.length)
+      return { ...ok({ error: 'Referencias duplicadas: usa un identificador inequívoco por fila.' }), isError: true };
+    const resultados = filas.map(({ referencia, ...datos }) => {
+      try { return { referencia, ...calcularTarifas(datos) }; }
+      catch (e) { return { referencia, error: e instanceof Error ? e.message : 'Error de cálculo', guardado: false }; }
+    });
+    return ok({ propuesta: true, guardado: false, resultados });
+  });
+}
