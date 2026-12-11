@@ -64,7 +64,7 @@ export function proyectarArticulo(v: unknown): Obj {
   if (!o || !Number.isSafeInteger(o.id) || Number(o.id) <= 0) throw new Error('Respuesta de artículo no reconocida.');
   const familia = objeto(o.familia);
   return {
-    ...campos(o, ['id','version','codigo','codigoProveedor','codigoEAN','descripcion','descripcionExterna','fechaAlta','fechaBaja','fechaUltimaModificacion','especial','controlStock','stockMin','unidadesVenta','trazabilidad','facturacionInmediata','bloqueoPVP','precioMedioCompra','ultimoPrecioCompra','actualizacionAutomaticaTarifa','receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias']),
+    ...campos(o, ['id','version','codigo','codigoProveedor','codigoEAN','descripcion','descripcionExterna','fechaAlta','fechaBaja','fechaUltimaModificacion','especial','controlStock','stockMin','unidadesVenta','trazabilidad','facturacionInmediata','bloqueoPVP','precioMedioCompra','ultimoPrecioCompra','actualizacionAutomaticaTarifa','receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso']),
     familia: campos(o.familia,['id','nombre','version']),
     seccion: campos(familia?.seccion,['id','nombre','version']),
     subFamilia: campos(o.subFamilia,['id','nombre','version']),
@@ -74,6 +74,12 @@ export function proyectarArticulo(v: unknown): Obj {
     tipo: campos(o.tipo,['id','nombre']),
     tipoGravamenCompra: campos(o.tipoGravamenCompra,['id','tipo','tasaGravamen','recargoEquivalencia']),
     tipoGravamenVenta: campos(o.tipoGravamenVenta,['id','tipo','tasaGravamen','recargoEquivalencia']),
+    tipoConsulta: campos(o.tipoConsulta,['id','nombre','version']),
+    tipoPrueba: campos(o.tipoPrueba,['id','nombre','version']),
+    recordatorios: Array.isArray(o.recordatorios)?o.recordatorios.map(v=>campos(v,['id','nombre','version'])).filter(v=>v!==null):null,
+    serieFacturacionOrdinaria: campos(o.serieFacturacionOrdinaria,['id','nombre']),
+    serieFacturacionRecapitulativa: campos(o.serieFacturacionRecapitulativa,['id','nombre']),
+    serieFacturacionSimplificada: campos(o.serieFacturacionSimplificada,['id','nombre']),
     tarifa: campos(o.tarifa,['id','version','pvp1','pvp2','pvp3','pvpBI1','pvpBI2','pvpBI3','margen1','margen2','margen3']),
   };
 }
@@ -81,7 +87,7 @@ export function proyectarArticulo(v: unknown): Obj {
 export function registerCatalogoTools(server: McpServer, client: ArkClient) {
   server.registerTool('ark_ficha_articulo', {
     title: 'Ficha de catálogo por ID',
-    description: 'Consulta por ID interno, no código comercial. Devuelve campos de catálogo, coste, IVA, unidades, stock, prescripción y tres tarifas con sus versiones. Omite observaciones libres, contactos y otros datos anidados innecesarios. No modifica nada; un precio medio o último de compra no acredita por sí solo el coste efectivo ni el margen histórico.',
+    description: 'Consulta por ID interno, no código comercial. Devuelve campos de catálogo, coste, IVA, unidades, stock, prescripción y tres tarifas con sus versiones. Incluye posología, indicación, advertencias y referencias clínicas y de facturación por ID/nombre. Omite observaciones libres, contactos y otros datos anidados innecesarios. No modifica nada; un precio medio o último de compra no acredita por sí solo el coste efectivo ni el margen histórico.',
     inputSchema: { idArticulo: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) },
   }, async ({ idArticulo }) => {
     try {
