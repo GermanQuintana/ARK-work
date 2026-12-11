@@ -160,3 +160,29 @@ test('edición masiva de metadatos: verifica cambios y conserva precios',async()
   assert.equal(e.estado.get(102).descripcion,'Texto B');
   assert.equal(e.estado.get(101).tarifa.pvp1,15.73);
 });
+
+test('relaciones clínicas y facturación: referencias verificadas y conservación de tarifas',()=>{
+  const cambios={idTipoConsulta:41,idTipoPrueba:42,idSerieOrdinaria:51,idSerieRecapitulativa:52,idSerieSimplificada:53,idsRecordatorios:[61,62]};
+  const refs={tipoConsulta:{id:41,nombre:'Consulta ficticia'},tipoPrueba:{id:42,nombre:'Prueba ficticia'},serieFacturacionOrdinaria:{id:51,nombre:'Ficticia'},serieFacturacionRecapitulativa:{id:52},serieFacturacionSimplificada:{id:53},recordatorios:[{id:61,nombre:'Recordatorio ficticio'},{id:62}]};
+  assert.throws(()=>prepararEdicion(ficha(),{idArticulo:101,cambios}));
+  const p=prepararEdicion(ficha(),{idArticulo:101,cambios},refs);
+  assert.deepEqual(p.body.tipoConsulta,refs.tipoConsulta);
+  assert.deepEqual(p.body.tipoPrueba,refs.tipoPrueba);
+  assert.deepEqual(p.body.serieFacturacionOrdinaria,{id:51});
+  assert.deepEqual(p.body.serieFacturacionRecapitulativa,{id:52});
+  assert.deepEqual(p.body.serieFacturacionSimplificada,{id:53});
+  assert.deepEqual(p.body.recordatorios,[{id:61},{id:62}]);
+  assert.deepEqual(p.propuesto.recordatorios,[61,62]);
+  assert.equal(p.propuesto.tipoConsulta,41);
+  assert.equal(p.sinCambios,false);
+  assert.deepEqual(p.body.tarifa,ficha().tarifa);
+});
+test('relaciones: omisión conserva y lista vacía retira recordatorios',()=>{
+  const a=prepararEdicion(ficha(),{idArticulo:101,cambios:{descripcion:'Otro nombre'}});
+  assert.deepEqual(a.body.recordatorios,[{id:8}]);
+  const b=prepararEdicion(ficha(),{idArticulo:101,cambios:{idsRecordatorios:[],idTipoConsulta:null}},{recordatorios:[]});
+  assert.deepEqual(b.body.recordatorios,[]);
+  assert.equal(b.body.tipoConsulta,null);
+  assert.equal(b.sinCambios,false);
+  assert.throws(()=>prepararEdicion(ficha(),{idArticulo:101,cambios:{idsRecordatorios:[8,8]}},{recordatorios:[{id:8},{id:8}]}));
+});
