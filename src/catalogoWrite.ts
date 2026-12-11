@@ -8,6 +8,10 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  idProveedor:id.nullable().optional(), idFabricante:id.nullable().optional(),
+  idIvaCompra:id.optional(), idIvaVenta:id.optional(),
+  codigoProveedor:z.string().trim().min(1).max(20).nullable().optional(),
+  observaciones:z.string().max(4000).nullable().optional(),
   descripcion: z.string().trim().min(1).max(128).optional(),
   descripcionExterna: z.string().trim().min(1).max(128).optional(),
   ultimoPrecioCompraCentimos: centimos.optional(),
@@ -56,21 +60,27 @@ function precios(o:Obj) {
     ivaVenta:num(objeto(o.tipoGravamenVenta).tasaGravamen),
     pvp1:num(t.pvp1),pvp2:num(t.pvp2),pvp3:num(t.pvp3)};
 }
+function camposVerificables(o:Obj){
+  return {...precios(o),proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
+    fabricante:o.fabricante==null?null:objeto(o.fabricante).id,
+    ivaCompra:o.tipoGravamenCompra==null?null:objeto(o.tipoGravamenCompra).id,
+    ivaVentaId:o.tipoGravamenVenta==null?null:objeto(o.tipoGravamenVenta).id,
+    codigoProveedor:o.codigoProveedor??null,observaciones:o.observaciones??null};
+}
 function vista(o:Obj) {
-  const p=precios(o);
   const t=objeto(o.tarifa);
-  return {...p,version:versionValida(o.version),versionTarifa:versionValida(t.version),
+  return {...camposVerificables(o),version:versionValida(o.version),versionTarifa:versionValida(t.version),
     bloqueoPVP:o.bloqueoPVP,actualizacionAutomaticaTarifa:o.actualizacionAutomaticaTarifa,
     pvpBI1:t.pvpBI1,pvpBI2:t.pvpBI2,pvpBI3:t.pvpBI3,margen1:t.margen1,margen2:t.margen2,margen3:t.margen3};
 }
-export function prepararEdicion(raw:unknown,fila:Fila) {
+export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
   const o=objeto(raw);
   if(idValido(o.id)!==fila.idArticulo)throw new Error('Identidad no coincide');
   const antes=vista(o);
   if(objeto(o.estado).estado!=='Activo')throw new Error('Artículo no activo');
   if(antes.unidadesVenta<1||antes.ivaVenta<0||antes.ivaVenta>1||antes.ultimoPrecioCompra<0)throw new Error('Coste, IVA o unidades no válidos');
   const cambio=cambios.parse(fila.cambios);
-  const tocaPrecio=['ultimoPrecioCompraCentimos','pvp1Centimos','pvp2Centimos','pvp3Centimos'].some(k=>k in cambio);
+  const tocaPrecio=['ultimoPrecioCompraCentimos','pvp1Centimos','pvp2Centimos','pvp3Centimos','idIvaVenta'].some(k=>k in cambio);
   if(tocaPrecio&&o.bloqueoPVP!==false)throw new Error('PVP bloqueado o estado de bloqueo desconocido');
   // El cliente oficial edita el objeto obtenido por GET, reduce las relaciones
   // indicadas a referencias por id y modifica solo tarifa.pvp1/2/3.
@@ -89,10 +99,20 @@ export function prepararEdicion(raw:unknown,fila:Fila) {
     const v=cambio[`pvp${n}Centimos`];
     if(v!==undefined)tarifa[`pvp${n}`]=v/100;
   }
+  for(const [input,key] of [['idProveedor','proveedor'],['idFabricante','fabricante'],['idIvaCompra','tipoGravamenCompra'],['idIvaVenta','tipoGravamenVenta']] as const){
+    const value=cambio[input];
+    if(value===undefined)continue;
+    if(value===null){body[key]=null;continue;}
+    const r=objeto(referencias[key]);
+    if(r.id!==value)throw new Error('Referencia no verificada');
+    body[key]=key==='proveedor'?{id:value}:r;
+  }
+  for(const key of ['codigoProveedor','observaciones'] as const)if(cambio[key]!==undefined)body[key]=cambio[key];
+  if(body.codigoProveedor!=null&&body.proveedor==null)throw new Error('Código proveedor sin proveedor');
   const propuesto=precios(body);
   if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
-  const sinCambios=stable(precios(o))===stable(propuesto);
-  return {body,antes,propuesto,sinCambios};
+  const sinCambios=stable(camposVerificables(o))===stable(camposVerificables(body));
+  return {body,antes,propuesto:{...propuesto,...camposVerificables(body)},sinCambios};
 }
 
 const altaSchema = z.object({
@@ -160,6 +180,17 @@ export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:
 function normalizar(s:string){return s.normalize('NFKC').trim().toLocaleLowerCase('es');}
 
 export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,identidad:{tenant:string;username:string}) {
+  async function preparar(f:Fila){
+    const c=f.cambios, refs:Obj={};
+    if(c.idProveedor!=null)refs.proveedor=elegir(await client.get('/proveedores/findAllProveedorDTO'),c.idProveedor);
+    if(c.idFabricante!=null)refs.fabricante=elegir(await client.get('/fabricantes'),c.idFabricante);
+    if(c.idIvaCompra!==undefined||c.idIvaVenta!==undefined){
+      const ivas=await client.get('/tiposGravamen');
+      if(c.idIvaCompra!==undefined)refs.tipoGravamenCompra=elegir(ivas,c.idIvaCompra);
+      if(c.idIvaVenta!==undefined)refs.tipoGravamenVenta=elegir(ivas,c.idIvaVenta);
+    }
+    return prepararEdicion(await client.get('/articulos/'+f.idArticulo),f,refs);
+  }
   async function operar(filas:Fila[],a:Contexto) {
     // Solo se autorizan tandas completas con IDs únicos. Ninguna escritura hasta
     // tener la vista previa de todas las filas y su huella exacta.
@@ -175,7 +206,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       if(typeof t.nombre!=='string'||!t.nombre.trim())return fail('Centro no identificado.');
       centro=t.nombre;
       preparados=[];
-      for(const f of filas) preparados.push(prepararEdicion(await client.get('/articulos/'+f.idArticulo),f));
+      for(const f of filas) preparados.push(await preparar(f));
     } catch(e) {return fail(errorSeguro(e));}
     const h=hash({identidad,tienda,idTerminal:a.idTerminal,filas:filas.map((f,i)=>({id:f.idArticulo,cambio:f.cambios,antes:preparados[i].antes,body:preparados[i].body}))});
     const resumen=filas.map((f,i)=>{
@@ -197,14 +228,14 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       if(p.sinCambios){resultados.push({idArticulo:f.idArticulo,estado:'sin_cambios'});continue;}
       let intento=false;
       try{
-        const actual=prepararEdicion(await client.get('/articulos/'+f.idArticulo),f);
+        const actual=await preparar(f);
         if(hash({body:actual.body,antes:actual.antes})!==hash({body:p.body,antes:p.antes})){
           resultados.push({idArticulo:f.idArticulo,estado:'conflicto_previo'});break;
         }
         intento=true;
         await client.put('/articulos/'+f.idArticulo,p.body);
         const despues=objeto(await client.get('/articulos/'+f.idArticulo));
-        if(despues.id!==f.idArticulo||stable(precios(despues))!==stable(p.propuesto)){
+        if(despues.id!==f.idArticulo||stable(camposVerificables(despues))!==stable(p.propuesto)){
           resultados.push({idArticulo:f.idArticulo,estado:'resultado_no_verificado'});break;
         }
         resultados.push({idArticulo:f.idArticulo,estado:'guardado_verificado',despues:vista(despues)});
@@ -280,7 +311,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
 
   server.registerTool('ark_actualizar_articulo',{
     title:'Modificar campos de catálogo de un artículo',
-    description:'Edición acotada de descripciones, último coste por unidad de compra y PVP finales. No cambia unidades, IVA, stock, proveedor, receta ni histórico. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
+    description:'Edición de descripciones, coste, PVP, proveedor, fabricante, IVA y observaciones. No cambia unidades, stock, receta ni histórico. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
     inputSchema:{idArticulo:id,cambios,...contexto}
   },async a=>operar([{idArticulo:a.idArticulo,cambios:a.cambios}],a));
   server.registerTool('ark_actualizar_tarifas',{
