@@ -8,6 +8,7 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  permitirFichaIncompleta:z.boolean().optional(),
   idEstado:id.optional(),
   idsRecordatorios:z.array(id).max(100).refine(v=>new Set(v).size===v.length,'Recordatorios duplicados').optional(),
 
@@ -49,7 +50,8 @@ type Contexto = { idTerminal: number; confirmar: boolean; centroEsperado?: strin
 const contexto = { idTerminal:id, confirmar:z.boolean().default(false), centroEsperado:z.string().optional(), huellaEsperada:z.string().regex(/^[a-f0-9]{64}$/).optional() };
 const ok = (data:unknown) => ({content:[{type:'text' as const,text:JSON.stringify(data)}]});
 const fail = (mensaje:string) => ({...ok({error:mensaje,guardado:false}),isError:true});
-const errorSeguro = (e:unknown) => e instanceof ArkError ? arkErrorMessage(e) : 'Operación de catálogo no verificable. Revisar la ficha y el contrato.';
+class ErrorFichaIncompleta extends Error {}
+const errorSeguro = (e:unknown) => e instanceof ErrorFichaIncompleta ? e.message : e instanceof ArkError ? arkErrorMessage(e) : 'Operación de catálogo no verificable. Revisar la ficha y el contrato.';
 function objeto(v:unknown): Obj {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Objeto no válido');
   return v as Obj;
@@ -83,7 +85,15 @@ function precios(o:Obj) {
     pvp1:num(t.pvp1),pvp2:num(t.pvp2),pvp3:num(t.pvp3)};
 }
 const camposFicha=['codigoEAN','controlStock','trazabilidad','stockMin','receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso','facturacionInmediata','bloqueoPVP','actualizacionAutomaticaTarifa'] as const;
-function validarReceta(o:Obj){
+function faltantesReceta(o:Obj):string[]{
+  if(o.receta!==true)return [];
+  const faltantes=['principioActivo','tipoDispensacion','tipoPrescripcion'].filter(k=>!o[k]);
+  if(o.tratamientoAntibiotico)for(const k of ['tipoTratamiento','viaAdministracion','codigoNacional'])if(!o[k])faltantes.push(k);
+  return faltantes;
+}
+function validarReceta(o:Obj,permitirFichaIncompleta=false){
+  const faltantes=faltantesReceta(o);
+  if(faltantes.length&&!permitirFichaIncompleta)throw new ErrorFichaIncompleta('Ficha farmacológica incompleta: '+faltantes.join(', ')+'. Completar con datos verificados o autorizar expresamente permitirFichaIncompleta.');
   // Guardar una ficha no equivale a emitir una receta. Se permiten datos pendientes.
   if(o.receta===false&&(o.principioActivo||o.tipoDispensacion||o.tipoPrescripcion||o.codigoNacional||o.tratamientoAntibiotico||o.tipoTratamiento||o.viaAdministracion||o.posologia||o.indicacionClinica||o.advertenciasUso))throw new Error('Datos de receta incompatibles');
   if(o.tratamientoAntibiotico&&!o.receta)throw new Error('Antibiótico requiere configuración de receta');
@@ -180,7 +190,7 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
     if(body.controlStock===false&&(body.trazabilidad||body.stockMin!==0||body.unidadesVenta!==1))throw new Error('Sin control de stock: trazabilidad falsa, mínimo cero y unidades uno');
     if(objeto(body.tipo).nombre==='Servicio'&&(body.controlStock||body.receta))throw new Error('Servicio con stock o receta no admitido');
   }
-  if(['receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso'].some(k=>k in cambio))validarReceta(body);
+  if(['receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso'].some(k=>k in cambio))validarReceta(body,cambio.permitirFichaIncompleta===true);
   aplicarRelaciones(body,cambio,referencias);
   const propuesto=precios(body);
   if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
@@ -189,6 +199,7 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
 }
 
 const altaSchema = z.object({
+  permitirFichaIncompleta:z.boolean().optional(),
   idsRecordatorios:z.array(id).max(100).refine(v=>new Set(v).size===v.length,'Recordatorios duplicados').optional(),
 
   idTipoConsulta:id.nullable().optional(), idTipoPrueba:id.nullable().optional(),
@@ -240,7 +251,7 @@ export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:
   if(tipo!=='Producto'&&tipo!=='Servicio')throw new Error('Tipo no admitido en alta inicial.');
   if(tipo==='Servicio'&&(a.controlStock||a.receta))throw new Error('Servicio con stock o receta no admitido.');
   for(const iva of [refs.compra,refs.venta])if(num(iva.tasaGravamen)<0||num(iva.tasaGravamen)>1)throw new Error('IVA no válido.');
-  validarReceta(a);
+  validarReceta(a,a.permitirFichaIncompleta===true);
   const body={...baseNueva(),codigo:0,codigoProveedor:a.codigoProveedor,codigoEAN:a.codigoEAN,
     descripcion:a.descripcion,descripcionExterna:a.descripcionExterna,
     familia:referenciaNueva(a.idFamilia),subFamilia:referenciaNueva(a.idSubFamilia),
@@ -328,7 +339,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
         return {tarifa:j+1,pvp,biEstimada:bi,margenMatematico:margen,
           margenInterfazEstimado:margen===null ? 0 : Math.max(0,Math.round(margen*10000)/10000)};
       });
-      return {idArticulo:f.idArticulo,antes:p.antes,propuesto:v,tarifasEstimadas:tarifas,sinCambios:p.sinCambios};
+      return {idArticulo:f.idArticulo,antes:p.antes,propuesto:v,tarifasEstimadas:tarifas,sinCambios:p.sinCambios,camposFarmacologicosPendientes:faltantesReceta(p.body),advertencia:faltantesReceta(p.body).length?'Ficha incompleta: no utilizar para emitir recetas hasta completar y verificar.':undefined};
     });
     if(!a.confirmar)return ok({vistaPrevia:true,guardado:false,centro,alcance:'Catálogo compartido de la empresa; el centro identifica la sesión, no limita necesariamente la modificación a una tienda.',huellaEsperada:h,resumen,nota:'Confirmar cambios y centro. El cliente oficial envía los PVP finales y estima bases y márgenes; se releerán los valores guardados. No se modifican compras históricas ni precios de proveedor por esta vía.'});
     if(a.centroEsperado!==centro||a.huellaEsperada!==h)return fail('Centro o huella no coinciden. Volver a obtener y confirmar la vista previa.');
@@ -419,8 +430,8 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       body=construirAlta(dato,{estado,tipo,compra,venta,fabricante,relaciones:await resolverRelaciones(client,dato)},new Date().toISOString());
       // Fechas generadas al ejecutar: no forman parte del contenido aprobado.
       const {fechaAlta,fechaUltimaModificacion,...estable}=body;
-      h=hash({identidad,tiendaId,idTerminal:a.idTerminal,body:estable,familiaVersion:familia.version,subFamiliaVersion:subFamilia?.version,proveedorId:proveedor?.id});
-      const resumen={...dato,familia:familia.nombre,subFamilia:subFamilia?.nombre,proveedor:proveedor?.nombreCompleto??proveedor?.nombre,
+      h=hash({identidad,tiendaId,idTerminal:a.idTerminal,permitirFichaIncompleta:dato.permitirFichaIncompleta===true,body:estable,familiaVersion:familia.version,subFamiliaVersion:subFamilia?.version,proveedorId:proveedor?.id});
+      const resumen={...dato,camposFarmacologicosPendientes:faltantesReceta(body),advertencia:faltantesReceta(body).length?'Ficha incompleta: no utilizar para emitir recetas hasta completar y verificar.':undefined,familia:familia.nombre,subFamilia:subFamilia?.nombre,proveedor:proveedor?.nombreCompleto??proveedor?.nombre,
         fabricante:fabricante?.nombre,tipo:tipo.nombre,ivaCompra:compra.tasaGravamen,ivaVenta:venta.tasaGravamen};
       if(!a.confirmar)return ok({vistaPrevia:true,guardado:false,centro,huellaEsperada:h,resumen,
         nota:'Alta de catálogo compartido, sin compra ni existencias iniciales. Sin coincidencias en las búsquedas realizadas; no garantiza ausencia de variantes con distinto nombre o EAN.'});
@@ -440,7 +451,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
 
   server.registerTool('ark_actualizar_articulo',{
     title:'Modificar campos de catálogo de un artículo',
-    description:'Edición de campos de identificación, clasificación, configuración de stock, receta, relaciones clínicas, facturación, proveedor, fabricante, IVA, coste y PVP. No altera movimientos ni históricos. Estado en operación independiente. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
+    description:'Edición de campos de identificación, clasificación, configuración de stock, receta, relaciones clínicas, facturación, proveedor, fabricante, IVA, coste y PVP. No altera movimientos ni históricos. Estado en operación independiente. Para receta, completar datos verificados; usar permitirFichaIncompleta solo si el usuario lo autoriza expresamente. No emite recetas. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
     inputSchema:{idArticulo:id,cambios,...contexto}
   },async a=>operar([{idArticulo:a.idArticulo,cambios:a.cambios}],a));
   server.registerTool('ark_actualizar_tarifas',{
