@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {registerCatalogoWriteTools,prepararEdicion} from '../dist/catalogoWrite.js';
 
 function ficha(id=101) {
-  return {id,version:7,descripcion:'Artículo ficticio',descripcionExterna:'Servicio ficticio',estado:{id:1,estado:'Activo'},
+  return {id,version:7,descripcion:'Artículo ficticio',descripcionExterna:'Servicio ficticio',estado:{id:1,estado:'Activo'},tipo:{id:1,nombre:'Producto'},
     familia:{id:2,nombre:'Familia ficticia'},subFamilia:null,proveedor:{id:4,observaciones:'SECRETO_SINTETICO'},
     serieFacturacionOrdinaria:null,serieFacturacionSimplificada:null,serieFacturacionRecapitulativa:null,
     recordatorios:[{id:8,tipoRecordatorio:{id:9}}],unidadesVenta:3,controlStock:true,trazabilidad:true,receta:false,
