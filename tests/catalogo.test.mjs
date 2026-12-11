@@ -125,3 +125,35 @@ test('la propuesta MCP de tarifas no consulta ni escribe en ARK', async () => {
   assert.ok(r.resultados[1].error);
   assert.equal((await handler({filas:[{referencia:'A',...entrada},{referencia:'A',...entrada}]})).isError,true);
 });
+
+test('ficha por ID verificado: conserva precios y versiones, omite datos privados anidados', async () => {
+  const {registerCatalogoTools} = await import('../dist/catalogoTools.js');
+  const tools = new Map(), llamadas = [];
+  const articulo = {
+    id: 101, version: 7, codigo: 12345, codigoEAN:'00001',
+    descripcion:'Artículo ficticio', descripcionExterna:'Servicio ficticio',
+    unidadesVenta:3, ultimoPrecioCompra:30, precioMedioCompra:25,
+    tipoGravamenCompra:{id:2,tasaGravamen:0.1},
+    tipoGravamenVenta:{id:1,tasaGravamen:0.21},
+    tarifa:{id:101,version:4,pvp1:15.73,pvpBI1:13,margen1:0.2308,pvp2:12.1,pvpBI2:10,pvp3:0,pvpBI3:0},
+    proveedor:{id:4,nombre:'Proveedor ficticio',observaciones:'SECRETO_SINTETICO',datosContacto:{email:'privado@example.invalid'},saldo:100},
+    observaciones:'NOTA_SINTETICA', recordatorios:[{message:'PRIVADO'}],
+  };
+  registerCatalogoTools({registerTool(name,config,handler){tools.set(name,{config,handler});}},
+    {async get(path){llamadas.push(path);return articulo;}});
+  const result=await tools.get('ark_ficha_articulo').handler({idArticulo:101});
+  const data=JSON.parse(result.content[0].text);
+  assert.deepEqual(llamadas,['/articulos/101']);
+  assert.equal(data.version,7);
+  assert.equal(data.tarifa.version,4);
+  assert.equal(data.tarifa.pvpBI1,13);
+  assert.equal(data.tipoGravamenCompra.tasaGravamen,0.1);
+  assert.equal(data.tipoGravamenVenta.tasaGravamen,0.21);
+  assert.deepEqual(data.proveedor,{id:4,nombre:'Proveedor ficticio'});
+  assert.ok(!result.content[0].text.includes('SECRETO_SINTETICO'));
+  assert.ok(!result.content[0].text.includes('NOTA_SINTETICA'));
+  assert.ok(!result.content[0].text.includes('PRIVADO'));
+  assert.equal((await tools.get('ark_ficha_articulo').handler({idArticulo:102})).isError,true);
+  const ean=await tools.get('ark_fichas_articulos_por_ean').handler({codigosEAN:['00001']});
+  assert.ok(!ean.content[0].text.includes('SECRETO_SINTETICO'));
+});
