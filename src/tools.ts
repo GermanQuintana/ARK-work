@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ArkClient, ArkError, arkErrorMessage, type ArkConfig } from './arkClient.js';
 import { construirCompra, type EntradaCompra } from './compra.js';
 import { registerExtendedTools, EXTENDED_WRITE_TOOLS } from './extendedTools.js';
+import { registerCatalogoTools } from './catalogoTools.js';
 
 export function createArkServer(config: ArkConfig, allowWrites = false) {
 const client = new ArkClient(config);
@@ -1619,5 +1620,6 @@ server.registerTool(
 
 
 registerExtendedTools(server, client);
+registerCatalogoTools(server, client);
 return server;
 }
