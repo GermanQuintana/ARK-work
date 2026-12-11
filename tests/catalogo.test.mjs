@@ -157,3 +157,24 @@ test('ficha por ID verificado: conserva precios y versiones, omite datos privado
   const ean=await tools.get('ark_fichas_articulos_por_ean').handler({codigosEAN:['00001']});
   assert.ok(!ean.content[0].text.includes('SECRETO_SINTETICO'));
 });
+
+test('compras por artículo: conserva precio y descuento sin recalcular y excluye otros campos', async () => {
+  const {registerCatalogoTools} = await import('../dist/catalogoTools.js');
+  const tools = new Map(), llamadas = [];
+  let respuesta = [{nombreProveedor:'Proveedor ficticio',precio:18.1234,porcentajeDescuento:0.35,
+    fecha:'2026-01-02T10:00:00Z',observaciones:'SECRETO_SINTETICO'}];
+  registerCatalogoTools({registerTool(name,config,handler){tools.set(name,{config,handler});}},
+    {async get(path,query){llamadas.push({path,query});return respuesta;}});
+  const tool=tools.get('ark_compras_proveedor_articulo').handler;
+  const r=await tool({idArticulo:101});
+  assert.deepEqual(llamadas,[{path:'/articulos/findComprasProveedorArticulo',query:{idArticulo:101}}]);
+  const data=JSON.parse(r.content[0].text);
+  assert.equal(data.total,1);
+  assert.deepEqual(data.registros,[{nombreProveedor:'Proveedor ficticio',precio:18.1234,
+    porcentajeDescuento:0.35,fecha:'2026-01-02T10:00:00Z'}]);
+  assert.ok(!r.content[0].text.includes('SECRETO_SINTETICO'));
+  respuesta=[];
+  assert.equal(JSON.parse((await tool({idArticulo:101})).content[0].text).total,0);
+  respuesta={error:'inesperado'};
+  assert.equal((await tool({idArticulo:101})).isError,true);
+});
