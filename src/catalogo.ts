@@ -84,7 +84,7 @@ export function calcularTarifas(a: EntradaTarifas) {
       incidencias.push('Tarifa a coste: margen indefinido o superior al 2 % tras redondeo.');
     return { tarifa, modo: p.modo, modificar: true, biCentimos: seguro(bi),
       pvpFinalCentimos: seguro(final), margenBrutoSobreVentaPct: cN === 0n ? null : margen(bi,cN,cD),
-      margenSobreCosteNetoPct: netoN === 0n ? null : margenNeto,
+      margenSobreVentaConCosteNetoPct: netoN === 0n ? null : margenNeto,
       incidencias };
   });
   return { propuesta: true, guardado: false, baseMargen: a.baseMargen,
