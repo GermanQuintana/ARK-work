@@ -1,0 +1,28 @@
+# Catálogo y tarifas — fase 1 (11-12-2026)
+
+## Alcance
+
+Dos herramientas nuevas de solo lectura/propuesta (50 herramientas con escritura autorizada, 41 sin ella, una vez validado y desplegado):
+- `ark_fichas_articulos_por_ean`: hasta 20 códigos por llamada MCP. Usa exclusivamente la ruta ya existente GET /articulos/findArticuloByCodigoEAN. Conserva EAN como texto, distingue fallos de ausencia de datos y detiene la tanda ante 401, 403 o 429. No acredita catálogo completo ni ficha por id. No crea productos.
+- `ark_preparar_tarifas`: hasta 100 filas por llamada MCP, sin llamadas a ARK. Aritmética racional en céntimos/puntos básicos, descuentos sucesivos, portes por unidad de compra, conversión compra/venta, base de margen explícita, IVA de venta y políticas independientes para tarifas 1, 2 y 3. Admite no modificar, margen objetivo (histórico si está acreditado), PVP final explícito y coste neto para personal. El redondeo hacia arriba aplica a BI en modos margen y coste. Los resultados son propuestas, no escrituras. No redondea coste intermedio; los porcentajes informativos se truncan a dos decimales. No presupone la precisión ni semántica real de los campos ARK.
+
+Ejemplo ficticio: caja 12 EUR sin IVA, descuento 10%, porte imputado 0,30 EUR, tres unidades de venta, IVA 21%. Coste neto por unidad 3,70 EUR; BI1 5,29 EUR para margen 30%; final 6,40 EUR; BI2 3,70 EUR, final 4,48 EUR; tarifa 3 intacta si se elige no modificar.
+
+## Contratos de escritura pendientes
+
+No están acreditados en el código actual los métodos/rutas/payload de ficha por id, alta general de artículo, edición, precio de proveedor y tarifas. El alta desde documento de proveedor existente es otra operación y no debe reutilizarse para simular una edición. El cliente web oficial no ha sido accesible durante esta revisión. No inferir rutas REST ni probar operaciones de escritura sobre producción.
+
+Para cada contrato conseguir documentación del proveedor (preferible OpenAPI y entorno de pruebas) o, con autorización, una captura de la petición real de una operación controlada en entorno de pruebas. Registrar método, ruta relativa, parámetros, forma del objeto, campos obligatorios/opcionales, versión/concurrencia, semántica de importes BI/final, compra/venta, proveedor, centro y terminal, y respuesta de guardado y relectura. Eliminar tokens, cookies, credenciales, identificadores reales y datos de clínica antes de incorporar ejemplos sintéticos al repo. No publicar HAR sin sanitizar.
+
+Plan de la siguiente fase:
+1. Ficha por id, incluidos campos de artículo y proveedor necesarios para preservar el estado. Verificar permisos y alcance del catálogo.
+2. Alta general: identidad, duplicados incluyendo inactivos, fabricante/proveedor, unidades, IVA, stock/trazabilidad, tarifas y prescripción.
+3. Edición acotada y tarifas: lista permitida de campos, estado original y huella de la propuesta ligados al centro y a los cambios exactos, autorización de escritura, relectura previa, confirmación explícita, guardado y verificación posterior. No sobrescribir históricos ni atributos ajenos.
+4. Tandas: límite y estado por fila, no reintentar escrituras ambiguas, detener ante conflictos o autorización insuficiente. No prometer atomicidad si la API no la garantiza.
+5. Albaranes de venta y cobros en un bloque posterior con sus propios contratos.
+
+## Validación antes de integrar
+
+Ejecutar `npm ci`, `npm test` (incluye tests/catalogo.test.mjs) y verificar registro MCP y recuentos en modo lectura/escritura con API simulada. Comprobar si existen pruebas previas con recuentos fijos y actualizarlas. Revisar resultados/errores y confirmar la compatibilidad con las skills. El cálculo no modifica las políticas de cada clínica. La escritura permanece pendiente; no se ha realizado ninguna operación de producción.
+
+No desplegar desde esta rama. Tras revisión y pruebas, integrar, actualizar versión y documentación, desplegar en VPS preservando configuración y volumen, refrescar herramientas de ChatGPT. Portar los cambios a los repositorios locales solo después de validar la implementación común.
