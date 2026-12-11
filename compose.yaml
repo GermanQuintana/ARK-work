@@ -9,6 +9,7 @@ services:
       ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.gestionveterinariaark.es/ark/rest}
       WORK_ENABLE_WRITES: ${WORK_ENABLE_WRITES:-false}
       WORK_ENABLE_CATALOG_WRITES: ${WORK_ENABLE_CATALOG_WRITES:-false}
+      WORK_CATALOG_ALLOWED_TENANTS: ${WORK_CATALOG_ALLOWED_TENANTS:-}
     volumes:
       - ark-data:/app/data
   https:
