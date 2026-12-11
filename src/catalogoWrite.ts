@@ -113,8 +113,18 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       for(const f of filas) preparados.push(prepararEdicion(await client.get('/articulos/'+f.idArticulo),f));
     } catch(e) {return fail(errorSeguro(e));}
     const h=hash({identidad,tienda,idTerminal:a.idTerminal,filas:filas.map((f,i)=>({id:f.idArticulo,cambio:f.cambios,antes:preparados[i].antes,body:preparados[i].body}))});
-    const resumen=filas.map((f,i)=>({idArticulo:f.idArticulo,antes:preparados[i].antes,propuesto:preparados[i].propuesto,sinCambios:preparados[i].sinCambios}));
-    if(!a.confirmar)return ok({vistaPrevia:true,guardado:false,centro,alcance:'Catálogo compartido de la empresa; el centro identifica la sesión, no limita necesariamente la modificación a una tienda.',huellaEsperada:h,resumen,nota:'Confirmar cambios y centro. El servidor ARK recalcula bases y márgenes; no se modifican compras históricas ni precios de proveedor por esta vía.'});
+    const resumen=filas.map((f,i)=>{
+      const p=preparados[i], v=p.propuesto;
+      const costeUnidad=v.ultimoPrecioCompra/v.unidadesVenta;
+      const tarifas=[v.pvp1,v.pvp2,v.pvp3].map((pvp,j)=>{
+        const bi=Math.round((pvp/(1+v.ivaVenta)+Number.EPSILON)*100)/100;
+        const margen=bi>0 ? (bi-costeUnidad)/bi : null;
+        return {tarifa:j+1,pvp,biEstimada:bi,margenMatematico:margen,
+          margenInterfazEstimado:margen===null ? 0 : Math.max(0,Math.round(margen*10000)/10000)};
+      });
+      return {idArticulo:f.idArticulo,antes:p.antes,propuesto:v,tarifasEstimadas:tarifas,sinCambios:p.sinCambios};
+    });
+    if(!a.confirmar)return ok({vistaPrevia:true,guardado:false,centro,alcance:'Catálogo compartido de la empresa; el centro identifica la sesión, no limita necesariamente la modificación a una tienda.',huellaEsperada:h,resumen,nota:'Confirmar cambios y centro. El cliente oficial envía los PVP finales y estima bases y márgenes; se releerán los valores guardados. No se modifican compras históricas ni precios de proveedor por esta vía.'});
     if(a.centroEsperado!==centro||a.huellaEsperada!==h)return fail('Centro o huella no coinciden. Volver a obtener y confirmar la vista previa.');
     const resultados:Obj[]=[];
     for(let i=0;i<filas.length;i++){
