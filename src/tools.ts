@@ -7,6 +7,14 @@ import { registerExtendedTools, EXTENDED_WRITE_TOOLS } from './extendedTools.js'
 import { registerCatalogoTools } from './catalogoTools.js';
 import { registerCatalogoWriteTools, CATALOGO_WRITE_TOOLS } from './catalogoWrite.js';
 
+// Exact authenticated tenant codes, fail closed for empty or malformed configuration.
+export function catalogWritesAllowed(tenant: string, allowWrites: boolean): boolean {
+  if (!allowWrites || process.env.WORK_ENABLE_CATALOG_WRITES !== 'true') return false;
+  const raw = process.env.WORK_CATALOG_ALLOWED_TENANTS ?? '';
+  const tenants = raw.split(',').map(v => v.trim()).filter(Boolean);
+  return tenants.includes(tenant);
+}
+
 export function createArkServer(config: ArkConfig, allowWrites = false) {
 const client = new ArkClient(config);
 const writeCtx = { username: config.username, idTerminal: undefined as number | undefined, idEmpleado: undefined as number | undefined };
@@ -1624,7 +1632,7 @@ server.registerTool(
 registerExtendedTools(server, client);
 registerCatalogoTools(server, client);
 // Extra opt-in until the observed client contract passes authorized staging tests.
-if (allowWrites && process.env.WORK_ENABLE_CATALOG_WRITES === 'true')
+if (catalogWritesAllowed(config.tenant, allowWrites))
   registerCatalogoWriteTools(server, client, { tenant: config.tenant, username: config.username });
 return server;
 }
