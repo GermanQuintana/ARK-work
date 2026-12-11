@@ -11,6 +11,10 @@ const politica = z.discriminatedUnion('modo', [
   z.object({ modo: z.literal('margen'), margenBp: z.number().int().min(-100000).max(9999), pasoBiCentimos: paso }).strict(),
   z.object({ modo: z.literal('pvp_final'), pvpCentimos: centimos }).strict(),
   z.object({ modo: z.literal('coste_neto'), pasoBiCentimos: paso }).strict(),
+  z.object({ modo: z.literal('coste_bruto'), pasoBiCentimos: paso }).strict(),
+  z.object({ modo: z.literal('margen_final'), margenBp: z.number().int().min(-100000).max(9999), pasoFinalCentimos: paso }).strict(),
+  z.object({ modo: z.literal('variacion_porcentaje'), pvpAnteriorCentimos: centimos, variacionBp: z.number().int().min(-10000).max(100000), pasoFinalCentimos: paso }).strict(),
+  z.object({ modo: z.literal('variacion_importe'), pvpAnteriorCentimos: centimos, incrementoCentimos: z.number().int().min(-1000000000).max(1000000000), pasoFinalCentimos: paso }).strict(),
 ]);
 const fila = z.object({
   referencia: z.string().trim().min(1).max(100),
@@ -53,7 +57,7 @@ export function registerCatalogoTools(server: McpServer, client: ArkClient) {
 
   server.registerTool('ark_preparar_tarifas', {
     title: 'Calcular propuesta de tarifas de catálogo',
-    description: 'Calcula hasta 100 filas sin escribir ni consultar ARK. Importes enteros en céntimos, porcentajes en puntos básicos (21% = 2100), coste bruto o neto explícito, descuentos sucesivos y portes imputados por unidad de compra. Tres políticas independientes: no modificar, margen sobre venta (indicar margen histórico si fiable), PVP final explícito, o coste neto para personal. El paso de redondeo hacia arriba se aplica a la BI en modo margen/coste. No adivina IVA, unidades, descuentos, histórico ni campo de ARK; suministrarlos verificados.',
+    description: 'Calcula hasta 100 filas sin escribir ni consultar ARK. Importes enteros en céntimos, porcentajes en puntos básicos (21% = 2100), coste bruto o neto explícito, descuentos sucesivos y portes imputados por unidad de compra. Tres tarifas independientes: no modificar, margen sobre venta (indicar margen histórico si fiable) con redondeo de BI o PVP final, PVP final explícito, coste bruto o neto para personal, variación porcentual o fija sobre PVP final anterior. Coste bruto incluye portes imputados y no aplica descuentos; indicar cero portes si no corresponden. Distingue objetivo final del representable con BI de dos decimales y señala incidencias. No adivina IVA, unidades, descuentos, histórico ni campo de ARK; suministrarlos verificados.',
     inputSchema: { filas: z.array(fila).min(1).max(100) },
   }, async ({ filas }) => {
     if (new Set(filas.map(f => f.referencia)).size !== filas.length)
