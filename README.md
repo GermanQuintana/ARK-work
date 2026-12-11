@@ -2,7 +2,7 @@
 
 Versión web de la integración con ARK Gestión Veterinaria para **ChatGPT Work**. Servidor MCP remoto por HTTPS, OAuth con PKCE y skills de clínica, almacén y compras. No requiere Node.js en el ordenador de cada usuario.
 
-**El paquete y el servidor están en la versión 0.3.0.** Comprueba la versión que ejecuta tu VPS en `/healthz`. La actualización de GitHub requiere un despliegue en el servidor antes de aparecer en las herramientas de ChatGPT.
+**El paquete y el servidor están en la versión 0.3.1.** Comprueba la versión que ejecuta tu VPS en `/healthz`. La actualización de GitHub requiere un despliegue en el servidor antes de aparecer en las herramientas de ChatGPT.
 
 ## Qué hace
 
@@ -50,7 +50,7 @@ El script genera `plugin/plugin.json`, `.app.json` con la conexión registrada, 
 
 Documentación oficial: [inicio rápido](https://developers.openai.com/plugins/quickstart), [autenticación](https://developers.openai.com/plugins/build/auth) y [empaquetado](https://developers.openai.com/plugins/build/plugins).
 
-## Catálogo 0.3.0
+## Catálogo 0.3.1
 
 Cuatro nuevas herramientas de consulta y cálculo están disponibles sin permisos de escritura adicionales. Las cuatro nuevas escrituras de catálogo siguen desactivadas por defecto: `WORK_ENABLE_CATALOG_WRITES=false`. Mantén ese valor hasta validar alta y edición en un entorno autorizado. El consentimiento OAuth `ark:write` sigue siendo obligatorio. El alta se limita a productos y servicios simples y la edición a descripciones, último coste y PVP finales. Consulta [alcance y validación](docs/CATALOGO-TARIFAS-FASE-1.md).
 

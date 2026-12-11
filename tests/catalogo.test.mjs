@@ -178,3 +178,45 @@ test('compras por artículo: conserva precio y descuento sin recalcular y excluy
   respuesta={error:'inesperado'};
   assert.equal((await tool({idArticulo:101})).isError,true);
 });
+
+test('MCP publica tarifas como array homogéneo y valida internamente cada modo', async () => {
+  const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
+  const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+  const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js');
+  const {registerCatalogoTools}=await import('../dist/catalogoTools.js');
+  const server=new McpServer({name:'catalogo-test',version:'1'});
+  registerCatalogoTools(server,new Proxy({}, {get(){throw new Error('No debe acceder a ARK');}}));
+  const [a,b]=InMemoryTransport.createLinkedPair();
+  const client=new Client({name:'schema-test',version:'1'});
+  await server.connect(a);await client.connect(b);
+  try {
+    const {tools}=await client.listTools();
+    const schema=tools.find(t=>t.name==='ark_preparar_tarifas').inputSchema;
+    const tarifas=schema.properties.filas.items.properties.tarifas;
+    assert.equal(tarifas.type,'array');
+    assert.equal(tarifas.items.type,'object');
+    assert.equal(tarifas.minItems,3);
+    assert.equal(tarifas.maxItems,3);
+    function comprobar(x){
+      if(x===null||typeof x!=='object')return;
+      for(const [k,v] of Object.entries(x)){
+        assert.ok(!['oneOf','anyOf','allOf','prefixItems','discriminator'].includes(k),'Esquema complejo: '+k);
+        comprobar(v);
+      }
+    }
+    comprobar(schema);
+    const call=async tarifas=>JSON.parse((await client.callTool({name:'ark_preparar_tarifas',arguments:{filas:[{referencia:'A',...entrada,tarifas}]}})).content[0].text);
+    const result=await call(entrada.tarifas);
+    assert.equal(result.resultados[0].resultados[0].biCentimos,529);
+    assert.equal(result.guardado,false);
+    for(const invalid of [
+      [{modo:'margen',pasoBiCentimos:1},...entrada.tarifas.slice(1)],
+      [{modo:'margen',margenBp:10000,pasoBiCentimos:1},...entrada.tarifas.slice(1)],
+      [{modo:'no_modificar',pvpCentimos:100},...entrada.tarifas.slice(1)]
+    ]) {
+      const r=await call(invalid);
+      assert.ok(r.resultados[0].error);
+      assert.equal(r.resultados[0].guardado,false);
+    }
+  }finally{await client.close();await server.close();}
+});

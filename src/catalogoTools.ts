@@ -26,6 +26,20 @@ const fila = z.object({
   ivaVentaBp: bp,
   tarifas: z.tuple([politica, politica, politica]),
 }).strict();
+// The Apps SDK import validator does not accept the previous exported tuple/union
+// schema. Keep the strict discriminated union and tuple for internal validation,
+// but expose a homogeneous array of simple objects on the MCP wire.
+const politicaMcp = z.object({
+  modo: z.enum(['no_modificar','margen','pvp_final','coste_neto','coste_bruto','margen_final','variacion_porcentaje','variacion_importe']),
+  margenBp: z.number().int().optional(),
+  pasoBiCentimos: z.number().int().optional(),
+  pvpCentimos: z.number().int().optional(),
+  pasoFinalCentimos: z.number().int().optional(),
+  pvpAnteriorCentimos: z.number().int().optional(),
+  variacionBp: z.number().int().optional(),
+  incrementoCentimos: z.number().int().optional(),
+}).strict();
+const filaMcp = fila.extend({ tarifas: z.array(politicaMcp).length(3) });
 const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data) }] });
 
 
@@ -131,13 +145,13 @@ export function registerCatalogoTools(server: McpServer, client: ArkClient) {
 
   server.registerTool('ark_preparar_tarifas', {
     title: 'Calcular propuesta de tarifas de catálogo',
-    description: 'Calcula hasta 100 filas sin escribir ni consultar ARK. Importes enteros en céntimos, porcentajes en puntos básicos (21% = 2100), coste bruto o neto explícito, descuentos sucesivos y portes imputados por unidad de compra. Tres tarifas independientes: no modificar, margen sobre venta (indicar margen histórico si fiable) con redondeo de BI o PVP final, PVP final explícito, coste bruto o neto para personal, variación porcentual o fija sobre PVP final anterior. Coste bruto incluye portes imputados y no aplica descuentos; indicar cero portes si no corresponden. Distingue objetivo final del representable con BI de dos decimales y señala incidencias. No adivina IVA, unidades, descuentos, histórico ni campo de ARK; suministrarlos verificados.',
-    inputSchema: { filas: z.array(fila).min(1).max(100) },
+    description: 'Calcula hasta 100 filas sin escribir ni consultar ARK. Importes enteros en céntimos, porcentajes en puntos básicos (21% = 2100), coste bruto o neto explícito, descuentos sucesivos y portes imputados por unidad de compra. tarifas: array de exactamente tres objetos en orden 1/2/3. Cada objeto contiene modo y solo sus campos pertinentes: no_modificar sin extras; margen requiere margenBp y pasoBiCentimos; pvp_final requiere pvpCentimos; coste_neto/bruto requiere pasoBiCentimos; margen_final requiere margenBp y pasoFinalCentimos; variacion_porcentaje requiere pvpAnteriorCentimos, variacionBp y pasoFinalCentimos; variacion_importe requiere pvpAnteriorCentimos, incrementoCentimos y pasoFinalCentimos. Tres tarifas independientes: no modificar, margen sobre venta (indicar margen histórico si fiable) con redondeo de BI o PVP final, PVP final explícito, coste bruto o neto para personal, variación porcentual o fija sobre PVP final anterior. Coste bruto incluye portes imputados y no aplica descuentos; indicar cero portes si no corresponden. Distingue objetivo final del representable con BI de dos decimales y señala incidencias. No adivina IVA, unidades, descuentos, histórico ni campo de ARK; suministrarlos verificados.',
+    inputSchema: { filas: z.array(filaMcp).min(1).max(100) },
   }, async ({ filas }) => {
     if (new Set(filas.map(f => f.referencia)).size !== filas.length)
       return { ...ok({ error: 'Referencias duplicadas: usa un identificador inequívoco por fila.' }), isError: true };
     const resultados = filas.map(({ referencia, ...datos }) => {
-      try { return { referencia, ...calcularTarifas(datos) }; }
+      try { const validada = fila.parse({ referencia, ...datos }); return { referencia, ...calcularTarifas(validada) }; }
       catch (e) { return { referencia, error: e instanceof Error ? e.message : 'Error de cálculo', guardado: false }; }
     });
     return ok({ propuesta: true, guardado: false, resultados });
