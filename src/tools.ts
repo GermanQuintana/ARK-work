@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { ArkClient, ArkError, arkErrorMessage, type ArkConfig } from './arkClient.js';
 import { construirCompra, type EntradaCompra } from './compra.js';
 import { registerExtendedTools, EXTENDED_WRITE_TOOLS } from './extendedTools.js';
+import { registerCatalogoTools } from './catalogoTools.js';
+import { registerCatalogoWriteTools, CATALOGO_WRITE_TOOLS } from './catalogoWrite.js';
 
 export function createArkServer(config: ArkConfig, allowWrites = false) {
 const client = new ArkClient(config);
@@ -21,6 +23,7 @@ const server = new McpServer(
 
 const WRITE_TOOLS = new Set([
   ...EXTENDED_WRITE_TOOLS,
+  ...CATALOGO_WRITE_TOOLS,
   "ark_enviar_recordatorios_email",
   "ark_crear_pedido",
   "ark_emitir_pedido",
@@ -1619,5 +1622,9 @@ server.registerTool(
 
 
 registerExtendedTools(server, client);
+registerCatalogoTools(server, client);
+// Extra opt-in until the observed client contract passes authorized staging tests.
+if (allowWrites && process.env.WORK_ENABLE_CATALOG_WRITES === 'true')
+  registerCatalogoWriteTools(server, client, { tenant: config.tenant, username: config.username });
 return server;
 }
