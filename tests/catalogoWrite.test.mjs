@@ -70,3 +70,59 @@ test('rechaza versión modificada y se detiene ante resultado incierto en tanda'
   assert.deepEqual(r.resultados.map(x=>x.estado),['resultado_no_verificado','no_ejecutado']);
   assert.equal(e.escrituras.length,1);
 });
+
+const alta={descripcion:'Producto ficticio nuevo',descripcionExterna:'Producto ficticio',
+  codigoEAN:'0000000012345',codigoProveedor:null,idFamilia:2,idSubFamilia:null,idProveedor:null,idFabricante:null,
+  idEstado:1,idTipo:1,idIvaCompra:1,idIvaVenta:1,controlStock:true,trazabilidad:true,stockMin:2,unidadesVenta:3,
+  ultimoPrecioCompraCentimos:3000,pvp1Centimos:1600,pvp2Centimos:1210,pvp3Centimos:0,
+  facturacionInmediata:false,bloqueoPVP:false,actualizacionAutomaticaTarifa:false,receta:false,principioActivo:null,
+  tipoDispensacion:null,tipoPrescripcion:null,codigoNacional:0,tratamientoAntibiotico:false,tipoTratamiento:null,
+  viaAdministracion:null,caducidadDias:0};
+function entornoAlta(){
+  const tools=new Map(),posts=[];
+  let creado=null,duplicado=false;
+  const iva={id:1,tipo:'Normal',tasaGravamen:0.21,recargoEquivalencia:0};
+  const client={async get(path,q){
+    if(path==='/terminales/findByTiendaActiva')return [{id:1,tienda:{id:2,nombre:'Centro ficticio'}}];
+    if(path==='/familias/2')return {id:2,version:1,nombre:'Familia ficticia'};
+    if(path==='/estadosArticulo')return [{id:1,estado:'Activo'}];
+    if(path==='/tiposArticulo')return [{id:1,nombre:'Producto'}];
+    if(path==='/tiposGravamen')return [iva];
+    if(path==='/articulos/findArticuloByCodigoEAN')return creado||null;
+    if(path==='/articulos/findAllArticuloDTONoEspecialContainingSearchText')return duplicado?[{id:800}]:[];
+    if(path==='/articulos/999')return creado;
+    throw Error('Ruta inesperada '+path);
+  },async post(path,body){
+    posts.push({path,body:structuredClone(body)});
+    creado=structuredClone(body);creado.id=999;creado.version=0;creado.codigo=123;
+    creado.tarifa.id=999;creado.tarifa.version=0;return creado;
+  }};
+  registerCatalogoWriteTools({registerTool(name,config,handler){tools.set(name,handler);}},client,{tenant:'ficticio',username:'prueba'});
+  const call=async a=>JSON.parse((await tools.get('ark_crear_articulo')(a)).content[0].text);
+  return {call,posts,duplicar(){duplicado=true;}};
+}
+test('alta: vista previa, IDs nuevos, confirmación y relectura, sin crear compras ni stock',async()=>{
+  const e=entornoAlta(),a={articulo:alta,idTerminal:1,confirmar:false};
+  const p=await e.call(a);
+  assert.equal(p.vistaPrevia,true);
+  assert.equal(e.posts.length,0);
+  assert.ok((await e.call({...a,confirmar:true,centroEsperado:p.centro,huellaEsperada:'0'.repeat(64)})).error);
+  assert.equal(e.posts.length,0);
+  const r=await e.call({...a,confirmar:true,centroEsperado:p.centro,huellaEsperada:p.huellaEsperada});
+  assert.equal(r.estado,'guardado_verificado');
+  assert.equal(e.posts.length,1);
+  assert.equal(e.posts[0].path,'/articulos');
+  assert.equal(e.posts[0].body.id,null);
+  assert.equal(e.posts[0].body.uid,null);
+  assert.equal(e.posts[0].body.version,null);
+  assert.equal(e.posts[0].body.tarifa.id,null);
+  assert.equal(e.posts[0].body.tarifa.pvp1,16);
+  assert.equal(e.posts[0].body.precioMedioCompra,0);
+  assert.equal(e.posts[0].body.codigoEAN,'0000000012345');
+  assert.ok((await e.call(a)).error);
+});
+test('alta: bloquea coincidencias de artículos incluso inactivos antes de guardar',async()=>{
+  const e=entornoAlta();e.duplicar();
+  assert.ok((await e.call({articulo:alta,idTerminal:1,confirmar:false})).error);
+  assert.equal(e.posts.length,0);
+});
