@@ -2,20 +2,22 @@
 
 ## Alcance
 
-Dos herramientas nuevas de solo lectura/propuesta (50 herramientas con escritura autorizada, 41 sin ella, una vez validado y desplegado):
+Tres herramientas nuevas de solo lectura/propuesta (51 herramientas con escritura autorizada, 42 sin ella, una vez validado y desplegado):
 - `ark_fichas_articulos_por_ean`: hasta 20 códigos por llamada MCP. Usa exclusivamente la ruta ya existente GET /articulos/findArticuloByCodigoEAN. Conserva EAN como texto, distingue fallos de ausencia de datos y detiene la tanda ante 401, 403 o 429. No acredita catálogo completo ni ficha por id. No crea productos.
 - `ark_preparar_tarifas`: hasta 100 filas por llamada MCP, sin llamadas a ARK. Aritmética racional en céntimos/puntos básicos, descuentos sucesivos, portes por unidad de compra, conversión compra/venta, base de margen explícita, IVA de venta y políticas independientes para tarifas 1, 2 y 3. Admite no modificar, margen objetivo (histórico si está acreditado), PVP final explícito, coste bruto o neto para personal, variación porcentual y variación fija sobre el PVP final anterior. El redondeo hacia arriba puede aplicarse a BI en modos margen y coste o al PVP final en modos margen_final y variación. Distingue objetivo final del representable con BI de dos decimales y avisa si no alcanza el margen solicitado o si la tarifa de personal supera el 2% sobre la base elegida. No aplica descuentos al coste bruto; los portes deben estar imputados explícitamente a la unidad de compra, o ser cero. Los resultados son propuestas, no escrituras. No redondea coste intermedio; los porcentajes informativos se truncan a dos decimales. No presupone la precisión ni semántica real de los campos ARK.
 
 Ejemplo ficticio: caja 12 EUR sin IVA, descuento 10%, porte imputado 0,30 EUR, tres unidades de venta, IVA 21%. Coste neto por unidad 3,70 EUR; BI1 5,29 EUR para margen 30%; final 6,40 EUR; BI2 3,70 EUR, final 4,48 EUR; tarifa 3 intacta si se elige no modificar.
 
+- `ark_ficha_articulo`: GET /articulos/{idArticulo}, observado con respuesta 200 en cliente autorizado de ARK el 11-12-2026. Proyección explícita de campos de catálogo, versiones, tarifas, impuestos, costes, unidades y prescripción; nunca se devuelven objetos anidados completos, observaciones ni datos de contacto. No se conserva la respuesta real ni identificadores de clínica en este repositorio. La consulta agrupada EAN usa la misma proyección.
+
 ## Contratos de escritura pendientes
 
-No están acreditados en el código actual los métodos/rutas/payload de ficha por id, alta general de artículo, edición, precio de proveedor y tarifas. El alta desde documento de proveedor existente es otra operación y no debe reutilizarse para simular una edición. El cliente web oficial no ha sido accesible durante esta revisión. No inferir rutas REST ni probar operaciones de escritura sobre producción.
+No están acreditados en el código actual los métodos/rutas/payload de alta general de artículo, edición, precio de proveedor y tarifas. El alta desde documento de proveedor existente es otra operación y no debe reutilizarse para simular una edición. El cliente web oficial no ha sido accesible durante esta revisión. No inferir rutas REST ni probar operaciones de escritura sobre producción.
 
 Para cada contrato conseguir documentación del proveedor (preferible OpenAPI y entorno de pruebas) o, con autorización, una captura de la petición real de una operación controlada en entorno de pruebas. Registrar método, ruta relativa, parámetros, forma del objeto, campos obligatorios/opcionales, versión/concurrencia, semántica de importes BI/final, compra/venta, proveedor, centro y terminal, y respuesta de guardado y relectura. Eliminar tokens, cookies, credenciales, identificadores reales y datos de clínica antes de incorporar ejemplos sintéticos al repo. No publicar HAR sin sanitizar.
 
 Plan de la siguiente fase:
-1. Ficha por id, incluidos campos de artículo y proveedor necesarios para preservar el estado. Verificar permisos y alcance del catálogo.
+1. Ficha por id: ruta GET confirmada; falta validar consulta del proveedor y su contrato de precios, permisos y alcance del catálogo.
 2. Alta general: identidad, duplicados incluyendo inactivos, fabricante/proveedor, unidades, IVA, stock/trazabilidad, tarifas y prescripción.
 3. Edición acotada y tarifas: lista permitida de campos, estado original y huella de la propuesta ligados al centro y a los cambios exactos, autorización de escritura, relectura previa, confirmación explícita, guardado y verificación posterior. No sobrescribir históricos ni atributos ajenos.
 4. Tandas: límite y estado por fila, no reintentar escrituras ambiguas, detener ante conflictos o autorización insuficiente. No prometer atomicidad si la API no la garantiza.
