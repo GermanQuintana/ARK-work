@@ -303,6 +303,9 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
     // tener la vista previa de todas las filas y su huella exacta.
     if(!filas.length||filas.length>20||new Set(filas.map(f=>f.idArticulo)).size!==filas.length)
       return fail('Tanda vacía, repetida o demasiado grande (máximo 20).');
+    if(filas.length>1&&filas.some(f=>f.cambios.idEstado!==undefined))return fail('Los cambios de estado requieren operación individual.');
+    const eans=filas.map(f=>f.cambios.codigoEAN).filter(v=>v!=null);
+    if(new Set(eans).size!==eans.length)return fail('EAN repetido en la tanda.');
     let preparados:ReturnType<typeof prepararEdicion>[],centro:string,tienda:number;
     try {
       const terminales=await client.get('/terminales/findByTiendaActiva');
@@ -437,7 +440,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
 
   server.registerTool('ark_actualizar_articulo',{
     title:'Modificar campos de catálogo de un artículo',
-    description:'Edición de descripciones, coste, PVP, proveedor, fabricante, IVA y observaciones. No cambia unidades, stock, receta ni histórico. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
+    description:'Edición de campos de identificación, clasificación, configuración de stock, receta, relaciones clínicas, facturación, proveedor, fabricante, IVA, coste y PVP. No altera movimientos ni históricos. Estado en operación independiente. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
     inputSchema:{idArticulo:id,cambios,...contexto}
   },async a=>operar([{idArticulo:a.idArticulo,cambios:a.cambios}],a));
   server.registerTool('ark_actualizar_tarifas',{
