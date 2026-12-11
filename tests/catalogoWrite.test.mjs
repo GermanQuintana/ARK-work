@@ -126,3 +126,37 @@ test('alta: bloquea coincidencias de artículos incluso inactivos antes de guard
   assert.ok((await e.call({articulo:alta,idTerminal:1,confirmar:false})).error);
   assert.equal(e.posts.length,0);
 });
+
+test('edición comercial: referencias obligatorias, IVA separado y conservación de PVP',()=>{
+  const original={...ficha(),fabricante:null,tipoGravamenCompra:{id:1,tasaGravamen:0.21}};
+  const cambios={idProveedor:22,idFabricante:33,idIvaCompra:2};
+  const refs={proveedor:{id:22},fabricante:{id:33,nombre:'Fabricante ficticio'},tipoGravamenCompra:{id:2,tasaGravamen:0.1}};
+  assert.throws(()=>prepararEdicion(original,{idArticulo:101,cambios}));
+  const p=prepararEdicion(original,{idArticulo:101,cambios},refs);
+  assert.equal(p.sinCambios,false);
+  assert.equal(p.propuesto.proveedor,22);
+  assert.equal(p.propuesto.fabricante,33);
+  assert.equal(p.propuesto.ivaCompra,2);
+  assert.equal(p.body.tipoGravamenCompra.tasaGravamen,0.1);
+  assert.equal(p.body.tipoGravamenVenta.tasaGravamen,0.21);
+  assert.deepEqual(p.body.tarifa,original.tarifa);
+  assert.equal(original.proveedor.id,4);
+});
+test('receta: rechaza datos incompletos y permite configuración explícita coherente',()=>{
+  assert.throws(()=>prepararEdicion(ficha(),{idArticulo:101,cambios:{receta:true}}));
+  const cambios={receta:true,principioActivo:'Principio ficticio',tipoDispensacion:'DISPENSACION',tipoPrescripcion:'ORDINARIA',tratamientoAntibiotico:true,tipoTratamiento:'TERAPEUTICO',viaAdministracion:'ORAL',codigoNacional:123,caducidadDias:5,posologia:'Texto de prueba',indicacionClinica:'Texto ficticio',advertenciasUso:'Texto ficticio'};
+  const p=prepararEdicion(ficha(),{idArticulo:101,cambios});
+  for(const [k,v] of Object.entries(cambios))assert.equal(p.body[k],v);
+  assert.equal(p.sinCambios,false);
+});
+test('edición masiva de metadatos: verifica cambios y conserva precios',async()=>{
+  const e=entorno();const a={filas:[{idArticulo:101,cambios:{observaciones:'Texto A'}},{idArticulo:102,cambios:{descripcion:'Texto B'}}],idTerminal:1,confirmar:false};
+  const p=await e.call('ark_actualizar_articulos_masivo',a);
+  assert.equal(p.vistaPrevia,true);
+  assert.equal(e.escrituras.length,0);
+  const r=await e.call('ark_actualizar_articulos_masivo',{...a,confirmar:true,centroEsperado:p.centro,huellaEsperada:p.huellaEsperada});
+  assert.equal(r.completo,true);
+  assert.equal(e.estado.get(101).observaciones,'Texto A');
+  assert.equal(e.estado.get(102).descripcion,'Texto B');
+  assert.equal(e.estado.get(101).tarifa.pvp1,15.73);
+});
