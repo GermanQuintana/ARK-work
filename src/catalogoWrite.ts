@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { ArkClient, ArkError, arkErrorMessage } from './arkClient.js';
 
-export const CATALOGO_WRITE_TOOLS = ['ark_actualizar_articulo','ark_actualizar_tarifas','ark_actualizar_articulos_masivo'];
+export const CATALOGO_WRITE_TOOLS = ['ark_actualizar_articulo','ark_actualizar_tarifas','ark_actualizar_articulos_masivo','ark_crear_articulo'];
 type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
@@ -94,6 +94,71 @@ export function prepararEdicion(raw:unknown,fila:Fila) {
   const sinCambios=stable(precios(o))===stable(propuesto);
   return {body,antes,propuesto,sinCambios};
 }
+
+const altaSchema = z.object({
+  descripcion:z.string().trim().min(1).max(128),
+  descripcionExterna:z.string().trim().min(1).max(128),
+  codigoEAN:z.string().regex(/^\d{8,13}$/).nullable(),
+  codigoProveedor:z.string().trim().min(1).max(20).nullable(),
+  idFamilia:id,idSubFamilia:id.nullable(),idProveedor:id.nullable(),idFabricante:id.nullable(),
+  idEstado:id,idTipo:id,idIvaCompra:id,idIvaVenta:id,
+  controlStock:z.boolean(),trazabilidad:z.boolean(),stockMin:z.number().int().min(0).max(1000000),
+  unidadesVenta:z.number().int().min(1).max(1000000),
+  ultimoPrecioCompraCentimos:centimos,pvp1Centimos:centimos,pvp2Centimos:centimos,pvp3Centimos:centimos,
+  facturacionInmediata:z.boolean(),bloqueoPVP:z.boolean(),actualizacionAutomaticaTarifa:z.boolean(),
+  receta:z.boolean(),principioActivo:z.string().trim().min(1).max(2048).nullable(),
+  tipoDispensacion:z.enum(['DISPENSACION','NO_DISPENSACION','BOTIQUIN']).nullable(),
+  tipoPrescripcion:z.enum(['ORDINARIA','EXCEPCIONAL']).nullable(),
+  codigoNacional:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  tratamientoAntibiotico:z.boolean(),
+  tipoTratamiento:z.enum(['PROFILACTICO','METAFILACTICO','TERAPEUTICO']).nullable(),
+  viaAdministracion:z.enum(['INTRACARDIACA','INTRAMUSCULAR','INTRANASAL','INTRAVENOSA','OFTALMICA','ORAL','OTICA','RECTAL','SUBCUTANEA','TOPICA','OTRAS']).nullable(),
+  caducidadDias:z.number().int().min(0).max(1000000)
+}).strict().superRefine((a,ctx)=>{
+  const error=(message:string)=>ctx.addIssue({code:'custom',message});
+  if(!a.controlStock&&(a.trazabilidad||a.stockMin!==0||a.unidadesVenta!==1))error('Sin control de stock, trazabilidad falsa, mínimo cero y unidades uno.');
+  if(a.codigoProveedor!==null&&a.idProveedor===null)error('Código proveedor sin proveedor.');
+  if(a.receta&&(!a.principioActivo||!a.tipoDispensacion||!a.tipoPrescripcion))error('Completa los datos de receta.');
+  if(!a.receta&&(a.principioActivo||a.tipoDispensacion||a.tipoPrescripcion||a.codigoNacional||a.tratamientoAntibiotico||a.tipoTratamiento||a.viaAdministracion))error('Datos de receta incompatibles.');
+  if(a.tratamientoAntibiotico&&(!a.receta||!a.tipoTratamiento||!a.viaAdministracion||!a.codigoNacional))error('Antibiótico: requiere datos de receta, código nacional, tratamiento y vía.');
+  if(!a.tratamientoAntibiotico&&a.tipoTratamiento)error('Tipo de tratamiento sin antibiótico.');
+});
+type Alta=z.infer<typeof altaSchema>;
+function elegir(v:unknown,identificador:number):Obj {
+  if(!Array.isArray(v))throw new Error('Catálogo no reconocido');
+  const matches=v.filter(x=>x&&x.id===identificador);
+  if(matches.length!==1)throw new Error('Referencia no encontrada o ambigua');
+  return objeto(matches[0]);
+}
+function baseNueva(){return {id:null,uid:null,version:null};}
+function referenciaNueva(n:number|null){return n===null?null:{...baseNueva(),id:n};}
+export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:Obj;fabricante:Obj|null},fecha:string){
+  a=altaSchema.parse(a);
+  if(refs.estado.id!==a.idEstado||refs.estado.estado!=='Activo'||refs.tipo.id!==a.idTipo||
+     refs.compra.id!==a.idIvaCompra||refs.venta.id!==a.idIvaVenta||
+     (refs.fabricante?.id??null)!==a.idFabricante)throw new Error('Referencias de alta no verificadas');
+  const tipo=refs.tipo.nombre;
+  if(tipo!=='Producto'&&tipo!=='Servicio')throw new Error('Tipo no admitido en alta inicial.');
+  if(tipo==='Servicio'&&(a.controlStock||a.receta))throw new Error('Servicio con stock o receta no admitido.');
+  for(const iva of [refs.compra,refs.venta])if(num(iva.tasaGravamen)<0||num(iva.tasaGravamen)>1)throw new Error('IVA no válido.');
+  return {...baseNueva(),codigo:0,codigoProveedor:a.codigoProveedor,codigoEAN:a.codigoEAN,
+    descripcion:a.descripcion,descripcionExterna:a.descripcionExterna,
+    familia:referenciaNueva(a.idFamilia),subFamilia:referenciaNueva(a.idSubFamilia),
+    tipoGravamenCompra:refs.compra,tipoGravamenVenta:refs.venta,proveedor:referenciaNueva(a.idProveedor),fabricante:refs.fabricante,
+    estado:refs.estado,tipo:refs.tipo,fechaAlta:fecha,fechaBaja:null,fechaUltimaModificacion:fecha,
+    especial:false,controlStock:a.controlStock,stockMin:a.stockMin,unidadesVenta:a.unidadesVenta,
+    trazabilidad:a.trazabilidad,facturacionInmediata:a.facturacionInmediata,bloqueoPVP:a.bloqueoPVP,
+    tarifa:{...baseNueva(),articulo:null,pvpBI1:0,pvpBI2:0,pvpBI3:0,margen1:0,margen2:0,margen3:0,
+      pvp1:a.pvp1Centimos/100,pvp2:a.pvp2Centimos/100,pvp3:a.pvp3Centimos/100},
+    precioMedioCompra:0,ultimoPrecioCompra:a.ultimoPrecioCompraCentimos/100,observaciones:null,
+    actualizacionAutomaticaTarifa:a.actualizacionAutomaticaTarifa,tipoPrueba:null,recordatorios:[],tipoConsulta:null,
+    serieFacturacionOrdinaria:null,serieFacturacionSimplificada:null,serieFacturacionRecapitulativa:null,
+    receta:a.receta,principioActivo:a.principioActivo,tipoDispensacion:a.tipoDispensacion,tipoPrescripcion:a.tipoPrescripcion,
+    codigoNacional:a.codigoNacional,tratamientoAntibiotico:a.tratamientoAntibiotico,tipoTratamiento:a.tipoTratamiento,
+    viaAdministracion:a.viaAdministracion,posologia:null,indicacionClinica:null,advertenciasUso:null,caducidadDias:a.caducidadDias};
+}
+function normalizar(s:string){return s.normalize('NFKC').trim().toLocaleLowerCase('es');}
+
 export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,identidad:{tenant:string;username:string}) {
   async function operar(filas:Fila[],a:Contexto) {
     // Solo se autorizan tandas completas con IDs únicos. Ninguna escritura hasta
@@ -151,6 +216,68 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
     const completo=resultados.every(r=>['guardado_verificado','sin_cambios'].includes(String(r.estado)));
     return ok({completo,centro,resultados,nota:'No reintentar una escritura de resultado incierto: releer y revisar. La tanda no es atómica; una operación previa puede haber sido guardada.'});
   }
+
+  server.registerTool('ark_crear_articulo',{
+    title:'Alta de un artículo nuevo',
+    description:'Alta experimental de producto o servicio simple. Requiere referencias de catálogo verificadas y todos los datos explícitos, vista previa, centro y huella. Busca posibles duplicados activos e inactivos; no crea stock ni compras ni modifica artículos existentes. No admite series específicas, recordatorios ni tipos de consulta/prueba. Escritura desactivada por defecto hasta validación autorizada.',
+    inputSchema:{articulo:altaSchema,...contexto}
+  },async a=>{
+    let body:ReturnType<typeof construirAlta>,centro:string,h:string;
+    const dato=altaSchema.parse(a.articulo);
+    try {
+      const terminales=await client.get('/terminales/findByTiendaActiva');
+      const terminal=elegir(terminales,a.idTerminal);
+      const tienda=objeto(terminal.tienda);
+      const tiendaId=idValido(tienda.id);
+      if(typeof tienda.nombre!=='string'||!tienda.nombre.trim())return fail('Centro no identificado.');
+      centro=tienda.nombre;
+      const familia=objeto(await client.get('/familias/'+dato.idFamilia));
+      if(familia.id!==dato.idFamilia)throw new Error('Familia no verificada');
+      let subFamilia:Obj|null=null;
+      if(dato.idSubFamilia!==null){
+        subFamilia=objeto(await client.get('/subFamilias/'+dato.idSubFamilia));
+        if(subFamilia.id!==dato.idSubFamilia||objeto(subFamilia.familia).id!==dato.idFamilia)throw new Error('Subfamilia incompatible');
+      }
+      let proveedor:Obj|null=null;
+      if(dato.idProveedor!==null)proveedor=elegir(await client.get('/proveedores/findAllProveedorDTO'),dato.idProveedor);
+      const estado=elegir(await client.get('/estadosArticulo'),dato.idEstado);
+      const tipo=elegir(await client.get('/tiposArticulo'),dato.idTipo);
+      const ivas=await client.get('/tiposGravamen');
+      const compra=elegir(ivas,dato.idIvaCompra),venta=elegir(ivas,dato.idIvaVenta);
+      const fabricante=dato.idFabricante===null?null:elegir(await client.get('/fabricantes'),dato.idFabricante);
+      // Consultar EAN y búsquedas incluyendo inactivos. Cualquier coincidencia
+      // se considera candidata y bloquea el alta; sin prueba de ausencia no escribir.
+      if(dato.codigoEAN!==null){
+        const exacto=await client.get('/articulos/findArticuloByCodigoEAN',{codigoEAN:dato.codigoEAN});
+        if(exacto!==null&&exacto!==undefined&&exacto!==''&&!(Array.isArray(exacto)&&exacto.length===0))
+          return fail('El EAN ya existe o la respuesta no acredita ausencia.');
+      }
+      for(const searchText of [dato.descripcion,...(dato.codigoEAN?[dato.codigoEAN]:[])]){
+        const lista=await client.get('/articulos/findAllArticuloDTONoEspecialContainingSearchText',{searchText,page:0,size:100});
+        if(!Array.isArray(lista)||lista.length>0)return fail('Coincidencias posibles o búsqueda no verificable. Revisar duplicados activos/inactivos.');
+      }
+      body=construirAlta(dato,{estado,tipo,compra,venta,fabricante},new Date().toISOString());
+      // Fechas generadas al ejecutar: no forman parte del contenido aprobado.
+      const {fechaAlta,fechaUltimaModificacion,...estable}=body;
+      h=hash({identidad,tiendaId,idTerminal:a.idTerminal,body:estable,familiaVersion:familia.version,subFamiliaVersion:subFamilia?.version,proveedorId:proveedor?.id});
+      const resumen={...dato,familia:familia.nombre,subFamilia:subFamilia?.nombre,proveedor:proveedor?.nombreCompleto??proveedor?.nombre,
+        fabricante:fabricante?.nombre,tipo:tipo.nombre,ivaCompra:compra.tasaGravamen,ivaVenta:venta.tasaGravamen};
+      if(!a.confirmar)return ok({vistaPrevia:true,guardado:false,centro,huellaEsperada:h,resumen,
+        nota:'Alta de catálogo compartido, sin compra ni existencias iniciales. Sin coincidencias en las búsquedas realizadas; no garantiza ausencia de variantes con distinto nombre o EAN.'});
+      if(a.centroEsperado!==centro||a.huellaEsperada!==h)return fail('Centro o huella no coinciden. Volver a revisar.');
+    }catch(e){return fail(errorSeguro(e));}
+    try {
+      const creado=objeto(await client.post('/articulos',body));
+      const nuevoId=idValido(creado.id);
+      const despues=objeto(await client.get('/articulos/'+nuevoId));
+      if(despues.id!==nuevoId||despues.codigoEAN!==dato.codigoEAN||stable(precios(despues))!==stable(precios(body))||
+         despues.controlStock!==dato.controlStock||despues.trazabilidad!==dato.trazabilidad||despues.receta!==dato.receta||
+         objeto(despues.familia).id!==dato.idFamilia)
+        return ok({estado:'resultado_no_verificado',idArticulo:nuevoId,nota:'Releer antes de cualquier reintento.'});
+      return ok({estado:'guardado_verificado',idArticulo:nuevoId,codigo:despues.codigo,centro,despues:vista(despues)});
+    }catch(e){return ok({estado:'resultado_no_verificado',error:errorSeguro(e),nota:'No repetir alta sin comprobar catálogo; podría haberse guardado.'});}
+  });
+
   server.registerTool('ark_actualizar_articulo',{
     title:'Modificar campos de catálogo de un artículo',
     description:'Edición acotada de descripciones, último coste por unidad de compra y PVP finales. No cambia unidades, IVA, stock, proveedor, receta ni histórico. Vista previa y confirmación de centro y huella obligatorias. API de escritura observada en cliente; activar solo tras pruebas autorizadas.',
