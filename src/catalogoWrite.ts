@@ -8,6 +8,9 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  idTipoConsulta:id.nullable().optional(), idTipoPrueba:id.nullable().optional(),
+  idSerieOrdinaria:id.nullable().optional(), idSerieRecapitulativa:id.nullable().optional(), idSerieSimplificada:id.nullable().optional(),
+
   idFamilia:id.optional(), idSubFamilia:id.nullable().optional(), idTipo:id.optional(),
   codigoEAN:z.string().regex(/^\d{8,13}$/).nullable().optional(),
   controlStock:z.boolean().optional(), trazabilidad:z.boolean().optional(),
@@ -83,8 +86,35 @@ function validarReceta(o:Obj){
   if(o.tratamientoAntibiotico&&(!o.receta||!o.tipoTratamiento||!o.viaAdministracion||!o.codigoNacional))throw new Error('Antibiótico: requiere receta, código nacional, tratamiento y vía');
   if(!o.tratamientoAntibiotico&&o.tipoTratamiento)throw new Error('Tipo de tratamiento sin antibiótico');
 }
+const relacionesClinicas=[
+ ['idTipoConsulta','tipoConsulta','/tiposConsultas',null],
+ ['idTipoPrueba','tipoPrueba','/tiposPruebas',null],
+ ['idSerieOrdinaria','serieFacturacionOrdinaria','/seriesFacturacion/findAllSerieFacturacionDTOActivaNoRectificativaSinCentroByTipoTransaccion','Factura'],
+ ['idSerieRecapitulativa','serieFacturacionRecapitulativa','/seriesFacturacion/findAllSerieFacturacionDTOActivaNoRectificativaSinCentroByTipoTransaccion','Factura Albaranes'],
+ ['idSerieSimplificada','serieFacturacionSimplificada','/seriesFacturacion/findAllSerieFacturacionDTOActivaNoRectificativaSinCentroByTipoTransaccion','Factura Simplificada']
+] as const;
+async function resolverRelaciones(client:ArkClient,c:Partial<Cambios>):Promise<Obj>{
+  const refs:Obj={};
+  for(const [input,key,path,transaccion] of relacionesClinicas){
+    const value=c[input];
+    if(value===undefined||value===null)continue;
+    const raw=transaccion?await client.get(path,{nombreTipoTransaccion:transaccion}):await client.get(path);
+    refs[key]=elegir(raw,value);
+  }
+  return refs;
+}
+function aplicarRelaciones(body:Obj,c:Partial<Cambios>,refs:Obj){
+  for(const [input,key,,transaccion] of relacionesClinicas){
+    const value=c[input];
+    if(value===undefined)continue;
+    if(value===null){body[key]=null;continue;}
+    const r=objeto(refs[key]);
+    if(r.id!==value)throw new Error('Referencia clínica o serie no verificada');
+    body[key]=transaccion?{id:value}:r;
+  }
+}
 function camposVerificables(o:Obj){
-  return {...precios(o),...Object.fromEntries(camposFicha.map(k=>[k,o[k]??null])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
+  return {...precios(o),...Object.fromEntries(relacionesClinicas.map(([,k])=>[k,o[k]==null?null:objeto(o[k]).id])),...Object.fromEntries(camposFicha.map(k=>[k,k==='actualizacionAutomaticaTarifa'?(o[k]??false):(o[k]??null)])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
     fabricante:o.fabricante==null?null:objeto(o.fabricante).id,
     ivaCompra:o.tipoGravamenCompra==null?null:objeto(o.tipoGravamenCompra).id,
     ivaVentaId:o.tipoGravamenVenta==null?null:objeto(o.tipoGravamenVenta).id,
@@ -139,6 +169,7 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
     if(objeto(body.tipo).nombre==='Servicio'&&(body.controlStock||body.receta))throw new Error('Servicio con stock o receta no admitido');
   }
   if(['receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso'].some(k=>k in cambio))validarReceta(body);
+  aplicarRelaciones(body,cambio,referencias);
   const propuesto=precios(body);
   if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
   const sinCambios=stable(camposVerificables(o))===stable(camposVerificables(body));
@@ -146,6 +177,9 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
 }
 
 const altaSchema = z.object({
+  idTipoConsulta:id.nullable().optional(), idTipoPrueba:id.nullable().optional(),
+  idSerieOrdinaria:id.nullable().optional(), idSerieRecapitulativa:id.nullable().optional(), idSerieSimplificada:id.nullable().optional(),
+
   posologia:z.string().max(4000).nullable().optional(), indicacionClinica:z.string().max(4000).nullable().optional(), advertenciasUso:z.string().max(4000).nullable().optional(), observaciones:z.string().max(4000).nullable().optional(),
   descripcion:z.string().trim().min(1).max(128),
   descripcionExterna:z.string().trim().min(1).max(128),
@@ -183,7 +217,7 @@ function elegir(v:unknown,identificador:number):Obj {
 }
 function baseNueva(){return {id:null,uid:null,version:null};}
 function referenciaNueva(n:number|null){return n===null?null:{...baseNueva(),id:n};}
-export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:Obj;fabricante:Obj|null},fecha:string){
+export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:Obj;fabricante:Obj|null; relaciones?:Obj},fecha:string){
   a=altaSchema.parse(a);
   if(refs.estado.id!==a.idEstado||refs.estado.estado!=='Activo'||refs.tipo.id!==a.idTipo||
      refs.compra.id!==a.idIvaCompra||refs.venta.id!==a.idIvaVenta||
@@ -193,7 +227,7 @@ export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:
   if(tipo==='Servicio'&&(a.controlStock||a.receta))throw new Error('Servicio con stock o receta no admitido.');
   for(const iva of [refs.compra,refs.venta])if(num(iva.tasaGravamen)<0||num(iva.tasaGravamen)>1)throw new Error('IVA no válido.');
   validarReceta(a);
-  return {...baseNueva(),codigo:0,codigoProveedor:a.codigoProveedor,codigoEAN:a.codigoEAN,
+  const body={...baseNueva(),codigo:0,codigoProveedor:a.codigoProveedor,codigoEAN:a.codigoEAN,
     descripcion:a.descripcion,descripcionExterna:a.descripcionExterna,
     familia:referenciaNueva(a.idFamilia),subFamilia:referenciaNueva(a.idSubFamilia),
     tipoGravamenCompra:refs.compra,tipoGravamenVenta:refs.venta,proveedor:referenciaNueva(a.idProveedor),fabricante:refs.fabricante,
@@ -208,12 +242,14 @@ export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:
     receta:a.receta,principioActivo:a.principioActivo,tipoDispensacion:a.tipoDispensacion,tipoPrescripcion:a.tipoPrescripcion,
     codigoNacional:a.codigoNacional,tratamientoAntibiotico:a.tratamientoAntibiotico,tipoTratamiento:a.tipoTratamiento,
     viaAdministracion:a.viaAdministracion,posologia:a.posologia??null,indicacionClinica:a.indicacionClinica??null,advertenciasUso:a.advertenciasUso??null,caducidadDias:a.caducidadDias};
+  aplicarRelaciones(body,a,refs.relaciones??{});
+  return body;
 }
 function normalizar(s:string){return s.normalize('NFKC').trim().toLocaleLowerCase('es');}
 
 export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,identidad:{tenant:string;username:string}) {
   async function preparar(f:Fila){
-    const c=f.cambios, refs:Obj={};
+    const c=f.cambios, refs:Obj=await resolverRelaciones(client,c);
     const original=objeto(await client.get('/articulos/'+f.idArticulo));
     if(c.idFamilia!==undefined){
       refs.familia=objeto(await client.get('/familias/'+c.idFamilia));
@@ -322,7 +358,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
   });
   server.registerTool('ark_crear_articulo',{
     title:'Alta de un artículo nuevo',
-    description:'Alta experimental de producto o servicio simple. Requiere referencias de catálogo verificadas y todos los datos explícitos, vista previa, centro y huella. Busca posibles duplicados activos e inactivos; no crea stock ni compras ni modifica artículos existentes. No admite series específicas, recordatorios ni tipos de consulta/prueba. Escritura desactivada por defecto hasta validación autorizada.',
+    description:'Alta experimental de producto o servicio simple. Requiere referencias de catálogo verificadas y todos los datos explícitos, vista previa, centro y huella. Busca posibles duplicados activos e inactivos; no crea stock ni compras ni modifica artículos existentes. Admite series y tipos de consulta/prueba mediante referencias verificadas; no admite todavía asignar recordatorios. Escritura desactivada por defecto hasta validación autorizada.',
     inputSchema:{articulo:altaSchema,...contexto}
   },async a=>{
     let body:ReturnType<typeof construirAlta>,centro:string,h:string;
@@ -359,7 +395,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
         const lista=await client.get('/articulos/findAllArticuloDTONoEspecialContainingSearchText',{searchText,page:0,size:100});
         if(!Array.isArray(lista)||lista.length>0)return fail('Coincidencias posibles o búsqueda no verificable. Revisar duplicados activos/inactivos.');
       }
-      body=construirAlta(dato,{estado,tipo,compra,venta,fabricante},new Date().toISOString());
+      body=construirAlta(dato,{estado,tipo,compra,venta,fabricante,relaciones:await resolverRelaciones(client,dato)},new Date().toISOString());
       // Fechas generadas al ejecutar: no forman parte del contenido aprobado.
       const {fechaAlta,fechaUltimaModificacion,...estable}=body;
       h=hash({identidad,tiendaId,idTerminal:a.idTerminal,body:estable,familiaVersion:familia.version,subFamiliaVersion:subFamilia?.version,proveedorId:proveedor?.id});
