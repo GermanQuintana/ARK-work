@@ -2,13 +2,13 @@
 
 Versión web de la integración con ARK Gestión Veterinaria para **ChatGPT Work**. Servidor MCP remoto por HTTPS, OAuth con PKCE y skills de clínica, almacén y compras. No requiere Node.js en el ordenador de cada usuario.
 
-**El paquete y el servidor están en la versión 0.2.2.** Comprueba la versión que ejecuta tu VPS en `/healthz`. La actualización de GitHub requiere un despliegue en el servidor antes de aparecer en las herramientas de ChatGPT.
+**El paquete y el servidor están en la versión 0.3.0.** Comprueba la versión que ejecuta tu VPS en `/healthz`. La actualización de GitHub requiere un despliegue en el servidor antes de aparecer en las herramientas de ChatGPT.
 
 ## Qué hace
 
 - Reutiliza las 39 herramientas del plugin local [ark-vet](https://github.com/GermanQuintana/ark-vet), con contexto de clínica aislado por conexión. Añade `get_profile` para identificar el perfil autenticado.
 - Cada usuario se conecta con el código de empresa, usuario y contraseña de su ARK en una pantalla HTTPS del servicio; no los escribe en el chat.
-- Permite consentir solo lectura (39 herramientas contando perfil) o lectura y escritura (48 herramientas). Compras, pedidos y comunicaciones mantienen vista previa y confirmación expresa; el permiso OAuth no sustituye la confirmación de cada operación.
+- Permite consentir solo lectura (43 herramientas contando perfil) o lectura y escritura (52 herramientas; 56 con el nuevo permiso experimental de catálogo habilitado). Compras, pedidos y comunicaciones mantienen vista previa y confirmación expresa; el permiso OAuth no sustituye la confirmación de cada operación.
 - Guarda credenciales y registros OAuth cifrados con AES-256-GCM en SQLite; los tokens opacos se buscan por hash. No almacena historias clínicas ni documentos consultados en su base de datos. Los resultados solicitados viajan a ChatGPT.
 - Usa sesiones MCP sin estado: cada petición crea un cliente ARK exclusivo para el perfil autenticado. Ninguna herramienta acepta un tenant o contraseña para cambiar de conexión.
 
@@ -49,6 +49,10 @@ El script genera `plugin/plugin.json`, `.app.json` con la conexión registrada, 
 5. Prueba instalación y autorización desde una segunda cuenta antes de invitar a compañeros. Comprueba que ve su empresa y que una compra solo se guarda tras mostrar la vista previa y recibir confirmación. No uses una escritura real como primera prueba.
 
 Documentación oficial: [inicio rápido](https://developers.openai.com/plugins/quickstart), [autenticación](https://developers.openai.com/plugins/build/auth) y [empaquetado](https://developers.openai.com/plugins/build/plugins).
+
+## Catálogo 0.3.0
+
+Cuatro nuevas herramientas de consulta y cálculo están disponibles sin permisos de escritura adicionales. Las cuatro nuevas escrituras de catálogo siguen desactivadas por defecto: `WORK_ENABLE_CATALOG_WRITES=false`. Mantén ese valor hasta validar alta y edición en un entorno autorizado. El consentimiento OAuth `ark:write` sigue siendo obligatorio. El alta se limita a productos y servicios simples y la edición a descripciones, último coste y PVP finales. Consulta [alcance y validación](docs/CATALOGO-TARIFAS-FASE-1.md).
 
 ## Desarrollo y pruebas
 

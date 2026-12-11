@@ -8,6 +8,7 @@ services:
       OAUTH_REDIRECT_URIS: ${OAUTH_REDIRECT_URIS:?Set exact OAUTH_REDIRECT_URIS}
       ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.gestionveterinariaark.es/ark/rest}
       WORK_ENABLE_WRITES: ${WORK_ENABLE_WRITES:-false}
+      WORK_ENABLE_CATALOG_WRITES: ${WORK_ENABLE_CATALOG_WRITES:-false}
     volumes:
       - ark-data:/app/data
   https:
