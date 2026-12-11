@@ -8,6 +8,18 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  receta:z.boolean().optional(), principioActivo:z.string().trim().min(1).max(2048).nullable().optional(),
+  tipoDispensacion:z.enum(['DISPENSACION','NO_DISPENSACION','BOTIQUIN']).nullable().optional(),
+  tipoPrescripcion:z.enum(['ORDINARIA','EXCEPCIONAL']).nullable().optional(),
+  codigoNacional:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  tratamientoAntibiotico:z.boolean().optional(),
+  tipoTratamiento:z.enum(['PROFILACTICO','METAFILACTICO','TERAPEUTICO']).nullable().optional(),
+  viaAdministracion:z.enum(['INTRACARDIACA','INTRAMUSCULAR','INTRANASAL','INTRAVENOSA','OFTALMICA','ORAL','OTICA','RECTAL','SUBCUTANEA','TOPICA','OTRAS']).nullable().optional(),
+  caducidadDias:z.number().int().min(0).max(1000000).optional(),
+  posologia:z.string().max(4000).nullable().optional(), indicacionClinica:z.string().max(4000).nullable().optional(),
+  advertenciasUso:z.string().max(4000).nullable().optional(),
+  facturacionInmediata:z.boolean().optional(), bloqueoPVP:z.boolean().optional(), actualizacionAutomaticaTarifa:z.boolean().optional(),
+
   idProveedor:id.nullable().optional(), idFabricante:id.nullable().optional(),
   idIvaCompra:id.optional(), idIvaVenta:id.optional(),
   codigoProveedor:z.string().trim().min(1).max(20).nullable().optional(),
@@ -60,8 +72,15 @@ function precios(o:Obj) {
     ivaVenta:num(objeto(o.tipoGravamenVenta).tasaGravamen),
     pvp1:num(t.pvp1),pvp2:num(t.pvp2),pvp3:num(t.pvp3)};
 }
+const camposFicha=['receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso','facturacionInmediata','bloqueoPVP','actualizacionAutomaticaTarifa'] as const;
+function validarReceta(o:Obj){
+  if(o.receta===true&&(!o.principioActivo||!o.tipoDispensacion||!o.tipoPrescripcion))throw new Error('Completa los datos de receta');
+  if(o.receta===false&&(o.principioActivo||o.tipoDispensacion||o.tipoPrescripcion||o.codigoNacional||o.tratamientoAntibiotico||o.tipoTratamiento||o.viaAdministracion||o.posologia||o.indicacionClinica||o.advertenciasUso))throw new Error('Datos de receta incompatibles');
+  if(o.tratamientoAntibiotico&&(!o.receta||!o.tipoTratamiento||!o.viaAdministracion||!o.codigoNacional))throw new Error('Antibiótico: requiere receta, código nacional, tratamiento y vía');
+  if(!o.tratamientoAntibiotico&&o.tipoTratamiento)throw new Error('Tipo de tratamiento sin antibiótico');
+}
 function camposVerificables(o:Obj){
-  return {...precios(o),proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
+  return {...precios(o),...Object.fromEntries(camposFicha.map(k=>[k,o[k]??null])),proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
     fabricante:o.fabricante==null?null:objeto(o.fabricante).id,
     ivaCompra:o.tipoGravamenCompra==null?null:objeto(o.tipoGravamenCompra).id,
     ivaVentaId:o.tipoGravamenVenta==null?null:objeto(o.tipoGravamenVenta).id,
@@ -109,6 +128,8 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
   }
   for(const key of ['codigoProveedor','observaciones'] as const)if(cambio[key]!==undefined)body[key]=cambio[key];
   if(body.codigoProveedor!=null&&body.proveedor==null)throw new Error('Código proveedor sin proveedor');
+  for(const key of camposFicha)if(cambio[key]!==undefined)body[key]=cambio[key];
+  if(camposFicha.some(k=>k in cambio))validarReceta(body);
   const propuesto=precios(body);
   if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
   const sinCambios=stable(camposVerificables(o))===stable(camposVerificables(body));
@@ -116,6 +137,7 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
 }
 
 const altaSchema = z.object({
+  posologia:z.string().max(4000).nullable().optional(), indicacionClinica:z.string().max(4000).nullable().optional(), advertenciasUso:z.string().max(4000).nullable().optional(), observaciones:z.string().max(4000).nullable().optional(),
   descripcion:z.string().trim().min(1).max(128),
   descripcionExterna:z.string().trim().min(1).max(128),
   codigoEAN:z.string().regex(/^\d{8,13}$/).nullable(),
@@ -161,6 +183,7 @@ export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:
   if(tipo!=='Producto'&&tipo!=='Servicio')throw new Error('Tipo no admitido en alta inicial.');
   if(tipo==='Servicio'&&(a.controlStock||a.receta))throw new Error('Servicio con stock o receta no admitido.');
   for(const iva of [refs.compra,refs.venta])if(num(iva.tasaGravamen)<0||num(iva.tasaGravamen)>1)throw new Error('IVA no válido.');
+  validarReceta(a);
   return {...baseNueva(),codigo:0,codigoProveedor:a.codigoProveedor,codigoEAN:a.codigoEAN,
     descripcion:a.descripcion,descripcionExterna:a.descripcionExterna,
     familia:referenciaNueva(a.idFamilia),subFamilia:referenciaNueva(a.idSubFamilia),
@@ -170,12 +193,12 @@ export function construirAlta(a:Alta,refs:{estado:Obj;tipo:Obj;compra:Obj;venta:
     trazabilidad:a.trazabilidad,facturacionInmediata:a.facturacionInmediata,bloqueoPVP:a.bloqueoPVP,
     tarifa:{...baseNueva(),articulo:null,pvpBI1:0,pvpBI2:0,pvpBI3:0,margen1:0,margen2:0,margen3:0,
       pvp1:a.pvp1Centimos/100,pvp2:a.pvp2Centimos/100,pvp3:a.pvp3Centimos/100},
-    precioMedioCompra:0,ultimoPrecioCompra:a.ultimoPrecioCompraCentimos/100,observaciones:null,
+    precioMedioCompra:0,ultimoPrecioCompra:a.ultimoPrecioCompraCentimos/100,observaciones:a.observaciones??null,
     actualizacionAutomaticaTarifa:a.actualizacionAutomaticaTarifa,tipoPrueba:null,recordatorios:[],tipoConsulta:null,
     serieFacturacionOrdinaria:null,serieFacturacionSimplificada:null,serieFacturacionRecapitulativa:null,
     receta:a.receta,principioActivo:a.principioActivo,tipoDispensacion:a.tipoDispensacion,tipoPrescripcion:a.tipoPrescripcion,
     codigoNacional:a.codigoNacional,tratamientoAntibiotico:a.tratamientoAntibiotico,tipoTratamiento:a.tipoTratamiento,
-    viaAdministracion:a.viaAdministracion,posologia:null,indicacionClinica:null,advertenciasUso:null,caducidadDias:a.caducidadDias};
+    viaAdministracion:a.viaAdministracion,posologia:a.posologia??null,indicacionClinica:a.indicacionClinica??null,advertenciasUso:a.advertenciasUso??null,caducidadDias:a.caducidadDias};
 }
 function normalizar(s:string){return s.normalize('NFKC').trim().toLocaleLowerCase('es');}
 
@@ -301,7 +324,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       const creado=objeto(await client.post('/articulos',body));
       const nuevoId=idValido(creado.id);
       const despues=objeto(await client.get('/articulos/'+nuevoId));
-      if(despues.id!==nuevoId||despues.codigoEAN!==dato.codigoEAN||stable(precios(despues))!==stable(precios(body))||
+      if(despues.id!==nuevoId||despues.codigoEAN!==dato.codigoEAN||stable(camposVerificables(despues))!==stable(camposVerificables(body))||
          despues.controlStock!==dato.controlStock||despues.trazabilidad!==dato.trazabilidad||despues.receta!==dato.receta||
          objeto(despues.familia).id!==dato.idFamilia)
         return ok({estado:'resultado_no_verificado',idArticulo:nuevoId,nota:'Releer antes de cualquier reintento.'});
