@@ -90,6 +90,7 @@ export function prepararEdicion(raw:unknown,fila:Fila) {
     if(v!==undefined)tarifa[`pvp${n}`]=v/100;
   }
   const propuesto=precios(body);
+  if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
   const sinCambios=stable(precios(o))===stable(propuesto);
   return {body,antes,propuesto,sinCambios};
 }
@@ -111,7 +112,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       preparados=[];
       for(const f of filas) preparados.push(prepararEdicion(await client.get('/articulos/'+f.idArticulo),f));
     } catch(e) {return fail(errorSeguro(e));}
-    const h=hash({identidad,tienda,idTerminal:a.idTerminal,filas:filas.map((f,i)=>({id:f.idArticulo,cambio:f.cambios,body:preparados[i].body}))});
+    const h=hash({identidad,tienda,idTerminal:a.idTerminal,filas:filas.map((f,i)=>({id:f.idArticulo,cambio:f.cambios,antes:preparados[i].antes,body:preparados[i].body}))});
     const resumen=filas.map((f,i)=>({idArticulo:f.idArticulo,antes:preparados[i].antes,propuesto:preparados[i].propuesto,sinCambios:preparados[i].sinCambios}));
     if(!a.confirmar)return ok({vistaPrevia:true,guardado:false,centro,alcance:'Catálogo compartido de la empresa; el centro identifica la sesión, no limita necesariamente la modificación a una tienda.',huellaEsperada:h,resumen,nota:'Confirmar cambios y centro. El servidor ARK recalcula bases y márgenes; no se modifican compras históricas ni precios de proveedor por esta vía.'});
     if(a.centroEsperado!==centro||a.huellaEsperada!==h)return fail('Centro o huella no coinciden. Volver a obtener y confirmar la vista previa.');
@@ -122,7 +123,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
       let intento=false;
       try{
         const actual=prepararEdicion(await client.get('/articulos/'+f.idArticulo),f);
-        if(hash(actual.body)!==hash(p.body)){
+        if(hash({body:actual.body,antes:actual.antes})!==hash({body:p.body,antes:p.antes})){
           resultados.push({idArticulo:f.idArticulo,estado:'conflicto_previo'});break;
         }
         intento=true;
