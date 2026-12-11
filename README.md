@@ -52,7 +52,7 @@ Documentación oficial: [inicio rápido](https://developers.openai.com/plugins/q
 
 ## Catálogo 0.3.1
 
-Cuatro nuevas herramientas de consulta y cálculo están disponibles sin permisos de escritura adicionales. Las cuatro nuevas escrituras de catálogo siguen desactivadas por defecto: `WORK_ENABLE_CATALOG_WRITES=false`. Mantén ese valor hasta validar alta y edición en un entorno autorizado. El consentimiento OAuth `ark:write` sigue siendo obligatorio. El alta se limita a productos y servicios simples y la edición a descripciones, último coste y PVP finales. Consulta [alcance y validación](docs/CATALOGO-TARIFAS-FASE-1.md).
+Cuatro nuevas herramientas de consulta y cálculo están disponibles sin permisos de escritura adicionales. Las cuatro nuevas escrituras de catálogo siguen desactivadas por defecto: `WORK_ENABLE_CATALOG_WRITES=false`. Mantén ese valor hasta validar alta y edición en un entorno autorizado. Además, `WORK_CATALOG_ALLOWED_TENANTS` debe contener los códigos exactos de empresa autorizados, separados por comas. Una lista vacía deniega todas las escrituras de catálogo, incluso con el permiso global habilitado. Nunca incluyas códigos reales en GitHub. El control utiliza el perfil OAuth autenticado, no un argumento de la herramienta. El consentimiento OAuth `ark:write` sigue siendo obligatorio. El alta se limita a productos y servicios simples y la edición a descripciones, último coste y PVP finales. Consulta [alcance y validación](docs/CATALOGO-TARIFAS-FASE-1.md).
 
 ## Desarrollo y pruebas
 
