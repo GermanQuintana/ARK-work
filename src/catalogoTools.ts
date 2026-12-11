@@ -79,6 +79,30 @@ export function registerCatalogoTools(server: McpServer, client: ArkClient) {
     }
   });
 
+
+  server.registerTool('ark_compras_proveedor_articulo', {
+    title: 'Precios de compra registrados por artículo y proveedor',
+    description: 'Consulta por ID interno los registros que ARK devuelve de compras de un artículo: proveedor, precio, descuento como fracción y fecha. No presupone que el precio sea bruto o neto ni que el listado sea el histórico completo. No aplica descuentos, no actualiza precios y no crea compras. Contrastar la semántica con una línea de compra antes de calcular márgenes.',
+    inputSchema: { idArticulo: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) },
+  }, async ({ idArticulo }) => {
+    try {
+      const respuesta = await client.get('/articulos/findComprasProveedorArticulo', { idArticulo });
+      if (!Array.isArray(respuesta)) throw new Error('Respuesta no reconocida.');
+      const registros = respuesta.map(v => {
+        const r = campos(v,['nombreProveedor','precio','porcentajeDescuento','fecha']);
+        if (!r || typeof r.nombreProveedor !== 'string' || typeof r.precio !== 'number' ||
+            (r.porcentajeDescuento !== null && typeof r.porcentajeDescuento !== 'number') ||
+            (r.fecha !== null && typeof r.fecha !== 'string'))
+          throw new Error('Registro no reconocido.');
+        return r;
+      });
+      return ok({ idArticulo, registros, total: registros.length,
+        nota: 'Precio y descuento originales sin transformar; base bruto/neto y cobertura histórica no verificadas.' });
+    } catch (e) {
+      return { ...ok({ error: e instanceof ArkError ? arkErrorMessage(e) : 'Respuesta de compras por proveedor no disponible o no reconocida.' }), isError: true };
+    }
+  });
+
   server.registerTool('ark_fichas_articulos_por_ean', {
     title: 'Consultar artículos por varios EAN',
     description: 'Consulta hasta 20 EAN usando el endpoint ya disponible de búsqueda exacta por código de barras. Preserva ceros iniciales. Devuelve campos de catálogo seleccionados por cada EAN y distingue errores de respuestas vacías; omite notas libres y datos privados de proveedor. No garantiza una ficha completa ni exhaustividad del catálogo.',
