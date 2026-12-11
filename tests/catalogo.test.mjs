@@ -58,3 +58,34 @@ test('avisa cuando el redondeo de personal excede margen del 2%', () => {
   assert.equal(r.resultados[1].biCentimos,10);
   assert.equal(r.resultados[1].incidencias.length,1);
 });
+
+test('tarifa de personal sobre coste antes de descuentos cuando se elige expresamente', () => {
+  const r = calcularTarifas({...entrada,tarifas:[{modo:'no_modificar'},
+    {modo:'coste_bruto',pasoBiCentimos:1},{modo:'no_modificar'}]});
+  assert.equal(r.resultados[1].biCentimos,410);
+  assert.equal(r.resultados[1].pvpFinalCentimos,496);
+  assert.equal(r.resultados[1].requiereRevision,false);
+});
+test('redondeo del PVP final al décimo superior y margen objetivo', () => {
+  const r = calcularTarifas({...entrada,tarifas:[{modo:'margen_final',margenBp:3000,pasoFinalCentimos:10},
+    {modo:'no_modificar'},{modo:'no_modificar'}]});
+  assert.equal(r.resultados[0].objetivoFinalCentimos,640);
+  assert.equal(r.resultados[0].pvpFinalCentimos,640);
+  assert.equal(r.resultados[0].biCentimos,529);
+  assert.equal(r.resultados[0].requiereRevision,false);
+});
+test('aumentos y reducciones de PVP final anterior con redondeo explícito', () => {
+  const r = calcularTarifas({...entrada,tarifas:[
+    {modo:'variacion_porcentaje',pvpAnteriorCentimos:1001,variacionBp:500,pasoFinalCentimos:10},
+    {modo:'variacion_importe',pvpAnteriorCentimos:1000,incrementoCentimos:-50,pasoFinalCentimos:10},
+    {modo:'no_modificar'}]});
+  assert.equal(r.resultados[0].objetivoFinalCentimos,1060);
+  assert.equal(r.resultados[1].objetivoFinalCentimos,950);
+  assert.throws(()=>calcularTarifas({...entrada,tarifas:[{modo:'variacion_importe',pvpAnteriorCentimos:100,incrementoCentimos:-101,pasoFinalCentimos:10},...entrada.tarifas.slice(1)]}));
+});
+test('distingue el PVP objetivo del representable y obliga a revisar', () => {
+  const r = calcularTarifas({...entrada,tarifas:[
+    {modo:'pvp_final',pvpCentimos:3},{modo:'no_modificar'},{modo:'no_modificar'}]});
+  assert.equal(r.resultados[0].objetivoFinalCentimos,3);
+  assert.equal(r.resultados[0].requiereRevision,true);
+});
