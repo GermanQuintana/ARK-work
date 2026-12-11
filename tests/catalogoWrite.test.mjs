@@ -186,3 +186,17 @@ test('relaciones: omisión conserva y lista vacía retira recordatorios',()=>{
   assert.equal(b.sinCambios,false);
   assert.throws(()=>prepararEdicion(ficha(),{idArticulo:101,cambios:{idsRecordatorios:[8,8]}},{recordatorios:[{id:8},{id:8}]}));
 });
+
+test('estado: transición explícita, reactivación y protección de otros campos',()=>{
+  const activo=ficha(), baja={id:2,estado:'Inactivo'};
+  const p=prepararEdicion(activo,{idArticulo:101,cambios:{idEstado:2}},{estado:baja});
+  assert.equal(p.propuesto.idEstado,2);
+  assert.equal(p.sinCambios,false);
+  assert.deepEqual(p.body.tarifa,activo.tarifa);
+  assert.throws(()=>prepararEdicion(activo,{idArticulo:101,cambios:{idEstado:2}}));
+  assert.throws(()=>prepararEdicion(activo,{idArticulo:101,cambios:{idEstado:2,pvp1Centimos:100}},{estado:baja}));
+  const inactivo={...activo,estado:baja};
+  assert.throws(()=>prepararEdicion(inactivo,{idArticulo:101,cambios:{descripcion:'Otro'}}));
+  const q=prepararEdicion(inactivo,{idArticulo:101,cambios:{idEstado:1}},{estado:activo.estado});
+  assert.equal(q.propuesto.idEstado,1);
+});
