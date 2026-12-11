@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { ArkClient, ArkError, arkErrorMessage } from './arkClient.js';
 
-export const CATALOGO_WRITE_TOOLS = ['ark_actualizar_articulo','ark_actualizar_tarifas','ark_actualizar_articulos_masivo','ark_crear_articulo'];
+export const CATALOGO_WRITE_TOOLS = ['ark_referencias_catalogo','ark_actualizar_articulo','ark_actualizar_tarifas','ark_actualizar_articulos_masivo','ark_crear_articulo'];
 type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
@@ -131,14 +131,14 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
     body[key]=['proveedor','familia','subFamilia'].includes(key)?{id:value}:r;
   }
   for(const key of ['codigoProveedor','observaciones'] as const)if(cambio[key]!==undefined)body[key]=cambio[key];
-  if(body.codigoProveedor!=null&&body.proveedor==null)throw new Error('Código proveedor sin proveedor');
+  if(('codigoProveedor' in cambio||'idProveedor' in cambio)&&body.codigoProveedor!=null&&body.proveedor==null)throw new Error('Código proveedor sin proveedor');
   for(const key of camposFicha)if(cambio[key]!==undefined)body[key]=cambio[key];
   if(cambio.unidadesVenta!==undefined)body.unidadesVenta=cambio.unidadesVenta;
   if(['controlStock','trazabilidad','stockMin','unidadesVenta','idTipo','receta'].some(k=>k in cambio)){
     if(body.controlStock===false&&(body.trazabilidad||body.stockMin!==0||body.unidadesVenta!==1))throw new Error('Sin control de stock: trazabilidad falsa, mínimo cero y unidades uno');
     if(objeto(body.tipo).nombre==='Servicio'&&(body.controlStock||body.receta))throw new Error('Servicio con stock o receta no admitido');
   }
-  if(camposFicha.some(k=>k in cambio))validarReceta(body);
+  if(['receta','principioActivo','tipoDispensacion','tipoPrescripcion','codigoNacional','tratamientoAntibiotico','tipoTratamiento','viaAdministracion','caducidadDias','posologia','indicacionClinica','advertenciasUso'].some(k=>k in cambio))validarReceta(body);
   const propuesto=precios(body);
   if (propuesto.ultimoPrecioCompra<0 || [propuesto.pvp1,propuesto.pvp2,propuesto.pvp3].some(v=>v<0)) throw new Error('Precios negativos.');
   const sinCambios=stable(camposVerificables(o))===stable(camposVerificables(body));
@@ -301,6 +301,23 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
     return ok({completo,centro,resultados,nota:'No reintentar una escritura de resultado incierto: releer y revisar. La tanda no es atómica; una operación previa puede haber sido guardada.'});
   }
 
+  server.registerTool('ark_referencias_catalogo',{
+    title:'Consultar referencias verificadas de catálogo',
+    description:'Consulta fabricantes, tipos de IVA, tipos y estados de artículo, proveedores, o ficha de familia/subfamilia por ID. No modifica datos.',
+    inputSchema:{catalogo:z.enum(['fabricantes','iva','tipos','estados','proveedores','familia','subfamilia']),idReferencia:id.optional(),buscar:z.string().trim().min(1).max(128).optional()}
+  },async a=>{
+    try{
+      const rutas={fabricantes:'/fabricantes',iva:'/tiposGravamen',tipos:'/tiposArticulo',estados:'/estadosArticulo',proveedores:'/proveedores/findAllProveedorDTO',familia:'/familias/',subfamilia:'/subFamilias/'};
+      const detalle=a.catalogo==='familia'||a.catalogo==='subfamilia';
+      if(detalle&&a.idReferencia===undefined)return fail('Indica ID de referencia.');
+      const raw=await client.get(rutas[a.catalogo]+(detalle?String(a.idReferencia):''));
+      const filas=detalle?[objeto(raw)]:Array.isArray(raw)?raw.map(objeto):null;
+      if(!filas)return fail('Respuesta de referencias no reconocida.');
+      const datos=filas.map(o=>({id:o.id,nombre:o.nombre??o.nombreCompleto??o.tipo??o.estado,tasaGravamen:o.tasaGravamen,familia:o.familia==null?undefined:objeto(o.familia).id}));
+      const filtrado=datos.filter(o=>(a.idReferencia===undefined||o.id===a.idReferencia)&&(!a.buscar||normalizar(String(o.nombre??'')).includes(normalizar(a.buscar))));
+      return ok({total:filtrado.length,referencias:filtrado.slice(0,100),truncado:filtrado.length>100});
+    }catch(e){return fail(errorSeguro(e));}
+  });
   server.registerTool('ark_crear_articulo',{
     title:'Alta de un artículo nuevo',
     description:'Alta experimental de producto o servicio simple. Requiere referencias de catálogo verificadas y todos los datos explícitos, vista previa, centro y huella. Busca posibles duplicados activos e inactivos; no crea stock ni compras ni modifica artículos existentes. No admite series específicas, recordatorios ni tipos de consulta/prueba. Escritura desactivada por defecto hasta validación autorizada.',
