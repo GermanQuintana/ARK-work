@@ -8,6 +8,8 @@ type Obj = Record<string, unknown>;
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const centimos = z.number().int().min(0).max(1000000000);
 const cambios = z.object({
+  idsRecordatorios:z.array(id).max(100).refine(v=>new Set(v).size===v.length,'Recordatorios duplicados').optional(),
+
   idTipoConsulta:id.nullable().optional(), idTipoPrueba:id.nullable().optional(),
   idSerieOrdinaria:id.nullable().optional(), idSerieRecapitulativa:id.nullable().optional(), idSerieSimplificada:id.nullable().optional(),
 
@@ -101,9 +103,17 @@ async function resolverRelaciones(client:ArkClient,c:Partial<Cambios>):Promise<O
     const raw=transaccion?await client.get(path,{nombreTipoTransaccion:transaccion}):await client.get(path);
     refs[key]=elegir(raw,value);
   }
+  if(c.idsRecordatorios!==undefined){
+    const lista=c.idsRecordatorios.length?await client.get('/recordatorios/findAllRecordatorioDTO'):[];
+    refs.recordatorios=c.idsRecordatorios.map(n=>elegir(lista,n));
+  }
   return refs;
 }
 function aplicarRelaciones(body:Obj,c:Partial<Cambios>,refs:Obj){
+  if(c.idsRecordatorios!==undefined){
+    if(!Array.isArray(refs.recordatorios)||refs.recordatorios.length!==c.idsRecordatorios.length)throw new Error('Recordatorios no verificados');
+    body.recordatorios=c.idsRecordatorios.map(n=>({id:idValido(elegir(refs.recordatorios,n).id)}));
+  }
   for(const [input,key,,transaccion] of relacionesClinicas){
     const value=c[input];
     if(value===undefined)continue;
@@ -114,7 +124,7 @@ function aplicarRelaciones(body:Obj,c:Partial<Cambios>,refs:Obj){
   }
 }
 function camposVerificables(o:Obj){
-  return {...precios(o),...Object.fromEntries(relacionesClinicas.map(([,k])=>[k,o[k]==null?null:objeto(o[k]).id])),...Object.fromEntries(camposFicha.map(k=>[k,k==='actualizacionAutomaticaTarifa'?(o[k]??false):(o[k]??null)])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
+  return {...precios(o),recordatorios:Array.isArray(o.recordatorios)?o.recordatorios.map(v=>idValido(objeto(v).id)).sort((a,b)=>a-b):null,...Object.fromEntries(relacionesClinicas.map(([,k])=>[k,o[k]==null?null:objeto(o[k]).id])),...Object.fromEntries(camposFicha.map(k=>[k,k==='actualizacionAutomaticaTarifa'?(o[k]??false):(o[k]??null)])),familia:o.familia==null?null:objeto(o.familia).id,subFamilia:o.subFamilia==null?null:objeto(o.subFamilia).id,tipo:o.tipo==null?null:objeto(o.tipo).id,proveedor:o.proveedor==null?null:objeto(o.proveedor).id,
     fabricante:o.fabricante==null?null:objeto(o.fabricante).id,
     ivaCompra:o.tipoGravamenCompra==null?null:objeto(o.tipoGravamenCompra).id,
     ivaVentaId:o.tipoGravamenVenta==null?null:objeto(o.tipoGravamenVenta).id,
@@ -177,6 +187,8 @@ export function prepararEdicion(raw:unknown,fila:Fila, referencias:Obj={}) {
 }
 
 const altaSchema = z.object({
+  idsRecordatorios:z.array(id).max(100).refine(v=>new Set(v).size===v.length,'Recordatorios duplicados').optional(),
+
   idTipoConsulta:id.nullable().optional(), idTipoPrueba:id.nullable().optional(),
   idSerieOrdinaria:id.nullable().optional(), idSerieRecapitulativa:id.nullable().optional(), idSerieSimplificada:id.nullable().optional(),
 
@@ -358,7 +370,7 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
   });
   server.registerTool('ark_crear_articulo',{
     title:'Alta de un artículo nuevo',
-    description:'Alta experimental de producto o servicio simple. Requiere referencias de catálogo verificadas y todos los datos explícitos, vista previa, centro y huella. Busca posibles duplicados activos e inactivos; no crea stock ni compras ni modifica artículos existentes. Admite series y tipos de consulta/prueba mediante referencias verificadas; no admite todavía asignar recordatorios. Escritura desactivada por defecto hasta validación autorizada.',
+    description:'Alta experimental de producto o servicio simple. Requiere referencias de catálogo verificadas y todos los datos explícitos, vista previa, centro y huella. Busca posibles duplicados activos e inactivos; no crea stock ni compras ni modifica artículos existentes. Admite series, recordatorios y tipos de consulta/prueba mediante referencias verificadas. Escritura desactivada por defecto hasta validación autorizada.',
     inputSchema:{articulo:altaSchema,...contexto}
   },async a=>{
     let body:ReturnType<typeof construirAlta>,centro:string,h:string;
