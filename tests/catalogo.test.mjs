@@ -89,3 +89,39 @@ test('distingue el PVP objetivo del representable y obliga a revisar', () => {
   assert.equal(r.resultados[0].objetivoFinalCentimos,3);
   assert.equal(r.resultados[0].requiereRevision,true);
 });
+
+test('consulta agrupada EAN conserva ceros y detiene tanda ante autorización insuficiente', async () => {
+  const {registerCatalogoTools} = await import('../dist/catalogoTools.js');
+  const {ArkError} = await import('../dist/arkClient.js');
+  const tools = new Map(), llamadas = [];
+  const server = {registerTool(name, config, handler) { tools.set(name, {config,handler}); }};
+  const client = {async get(path, query) {
+    llamadas.push({path,query});
+    if (query.codigoEAN === '003') throw new ArkError('denegado',403);
+    return query.codigoEAN === '001' ? {id:123,codigoEAN:'001'} : null;
+  }};
+  registerCatalogoTools(server,client);
+  const respuesta = await tools.get('ark_fichas_articulos_por_ean').handler({codigosEAN:['001','002','003','004']});
+  const data = JSON.parse(respuesta.content[0].text);
+  assert.deepEqual(data.consultados.map(x=>x.estado),['respuesta_recibida','sin_datos','error','no_consultado']);
+  assert.equal(llamadas.length,3);
+  assert.ok(llamadas.every(x=>x.path === '/articulos/findArticuloByCodigoEAN'));
+  assert.equal(llamadas[0].query.codigoEAN,'001');
+  const duplicado=await tools.get('ark_fichas_articulos_por_ean').handler({codigosEAN:['001','001']});
+  assert.equal(duplicado.isError,true);
+  assert.equal(llamadas.length,3);
+});
+test('la propuesta MCP de tarifas no consulta ni escribe en ARK', async () => {
+  const {registerCatalogoTools} = await import('../dist/catalogoTools.js');
+  const tools = new Map();
+  registerCatalogoTools({registerTool(name,config,handler){tools.set(name,{config,handler});}},
+    new Proxy({}, {get(){throw new Error('No debe acceder al cliente ARK');}}));
+  const handler=tools.get('ark_preparar_tarifas').handler;
+  const r=JSON.parse((await handler({filas:[{referencia:'A',...entrada},
+    {referencia:'B',...entrada,unidadesVentaPorCompra:0}]})).content[0].text);
+  assert.equal(r.guardado,false);
+  assert.equal(r.resultados[0].resultados[0].biCentimos,529);
+  assert.equal(r.resultados[1].guardado,false);
+  assert.ok(r.resultados[1].error);
+  assert.equal((await handler({filas:[{referencia:'A',...entrada},{referencia:'A',...entrada}]})).isError,true);
+});
