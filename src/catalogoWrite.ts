@@ -303,14 +303,16 @@ export function registerCatalogoWriteTools(server:McpServer,client:ArkClient,ide
 
   server.registerTool('ark_referencias_catalogo',{
     title:'Consultar referencias verificadas de catálogo',
-    description:'Consulta fabricantes, tipos de IVA, tipos y estados de artículo, proveedores, o ficha de familia/subfamilia por ID. No modifica datos.',
-    inputSchema:{catalogo:z.enum(['fabricantes','iva','tipos','estados','proveedores','familia','subfamilia']),idReferencia:id.optional(),buscar:z.string().trim().min(1).max(128).optional()}
+    description:'Consulta fabricantes, tipos de IVA, tipos y estados de artículo, proveedores, familia/subfamilia por ID, recordatorios y series de facturación por clase. No modifica datos.',
+    inputSchema:{catalogo:z.enum(['fabricantes','iva','tipos','estados','proveedores','familia','subfamilia','recordatorios','serieOrdinaria','serieRecapitulativa','serieSimplificada']),idReferencia:id.optional(),buscar:z.string().trim().min(1).max(128).optional()}
   },async a=>{
     try{
-      const rutas={fabricantes:'/fabricantes',iva:'/tiposGravamen',tipos:'/tiposArticulo',estados:'/estadosArticulo',proveedores:'/proveedores/findAllProveedorDTO',familia:'/familias/',subfamilia:'/subFamilias/'};
+      const rutas={fabricantes:'/fabricantes',iva:'/tiposGravamen',tipos:'/tiposArticulo',estados:'/estadosArticulo',proveedores:'/proveedores/findAllProveedorDTO',familia:'/familias/',subfamilia:'/subFamilias/',recordatorios:'/recordatorios/findAllRecordatorioDTO',serieOrdinaria:'/seriesFacturacion/findAllSerieFacturacionDTOActivaNoRectificativaSinCentroByTipoTransaccion',serieRecapitulativa:'/seriesFacturacion/findAllSerieFacturacionDTOActivaNoRectificativaSinCentroByTipoTransaccion',serieSimplificada:'/seriesFacturacion/findAllSerieFacturacionDTOActivaNoRectificativaSinCentroByTipoTransaccion'};
       const detalle=a.catalogo==='familia'||a.catalogo==='subfamilia';
       if(detalle&&a.idReferencia===undefined)return fail('Indica ID de referencia.');
-      const raw=await client.get(rutas[a.catalogo]+(detalle?String(a.idReferencia):''));
+      const transaccion=a.catalogo==='serieOrdinaria'?'Factura':a.catalogo==='serieRecapitulativa'?'Factura Albaranes':a.catalogo==='serieSimplificada'?'Factura Simplificada':undefined;
+      const ruta=rutas[a.catalogo]+(detalle?String(a.idReferencia):'');
+      const raw=transaccion?await client.get(ruta,{nombreTipoTransaccion:transaccion}):await client.get(ruta);
       const filas=detalle?[objeto(raw)]:Array.isArray(raw)?raw.map(objeto):null;
       if(!filas)return fail('Respuesta de referencias no reconocida.');
       const datos=filas.map(o=>({id:o.id,nombre:o.nombre??o.nombreCompleto??o.tipo??o.estado,tasaGravamen:o.tasaGravamen,familia:o.familia==null?undefined:objeto(o.familia).id}));
