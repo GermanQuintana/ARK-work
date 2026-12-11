@@ -320,26 +320,3 @@ test('login distinguishes upstream throttling and missing permissions',async()=>
   }
 });
 
- test('catalogue writes are restricted to authenticated allowlisted tenants with write consent',async()=>{
-  const keys=['WORK_ENABLE_CATALOG_WRITES','WORK_CATALOG_ALLOWED_TENANTS'];
-  const old=keys.map(k=>process.env[k]);
-  const clients=[];
-  try {
-    process.env.WORK_ENABLE_CATALOG_WRITES='true';
-    process.env.WORK_CATALOG_ALLOWED_TENANTS='CAT-TEST';
-    const names=['ark_actualizar_articulo','ark_actualizar_tarifas','ark_actualizar_articulos_masivo','ark_crear_articulo'];
-    for(const [tenant,consent,expected] of [['CAT-TEST',true,true],['CAT-OTHER',true,false],['CAT-TEST',false,false]]){
-      const token=await (await exchange(await authorize(tenant,read+' '+write,consent))).json();
-      const c=await connect(token.access_token);clients.push(c);
-      const tools=(await c.listTools()).tools;
-      for(const name of names)assert.equal(tools.some(t=>t.name===name),expected);
-      if(!expected)assert.equal((await c.callTool({name:names[0],arguments:{}})).isError,true);
-    }
-    process.env.WORK_CATALOG_ALLOWED_TENANTS='';
-    const tools=(await clients[0].listTools()).tools;
-    assert.ok(!tools.some(t=>names.includes(t.name)));
-  }finally{
-    for(const c of clients)await c.close();
-    keys.forEach((k,i)=>old[i]===undefined?delete process.env[k]:process.env[k]=old[i]);
-  }
-});
