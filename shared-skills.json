@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/GermanQuintana/ark-vet",
-  "revision": "614e1894cfe44a2db12d4e0aae33de16df0f44f3",
+  "revision": "ebd4faf3f4cf6ca47bcdd44b4c7e2ba06c318577",
   "target": "plugin/skills",
   "skills": [
     {
