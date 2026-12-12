@@ -20,7 +20,7 @@ export function createArkServer(config: ArkConfig, allowWrites = false) {
 const client = new ArkClient(config);
 const writeCtx = { username: config.username, idTerminal: undefined as number | undefined, idEmpleado: undefined as number | undefined };
 const server = new McpServer(
-  { name: "ark-work", version: "0.4.0" },
+  { name: "ark-work", version: "0.5.0" },
   {
     instructions:
       "ARK contiene datos reales de producción. Las consultas son de solo lectura. " +
