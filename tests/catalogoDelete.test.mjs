@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 
 function fixture(){
  const state={id:101,codigo:123,descripcion:'PRUEBA ELIMINACIÓN MCP',observaciones:'ARTÍCULO FICTICIO PARA PRUEBA DE ELIMINACIÓN MCP. NO VENDER.',version:0,controlStock:false,trazabilidad:false,receta:false,tratamientoAntibiotico:false,ultimoPrecioCompra:0,precioMedioCompra:0,tarifa:{version:0,pvp1:0,pvp2:0,pvp3:0},recordatorios:[],tipoConsulta:null,tipoPrueba:null,serieFacturacionOrdinaria:null,serieFacturacionSimplificada:null,serieFacturacionRecapitulativa:null};
- const ctrl={purchases:[],stock:[],deleted:false,deleteError:null,readAfter:404,keep:false,calls:0};
+ const ctrl={purchases:[],stock:[{idTienda:2,stockMin:0,existencias:0,reservas:0,pedidas:0,roturas:0,numVentasYear:0,numComprasYear:0,numVentasTotal:0,numComprasTotal:0,disponibles:0,fechaUltimaVenta:null,fechaUltimaCompra:null,numeroLote:null,fechaCaducidad:null}],deleted:false,deleteError:null,readAfter:404,keep:false,calls:0};
  let handler;
  const client={async get(path,q){
   if(path==='/terminales/findByTiendaActiva')return [{id:1,tienda:{id:2,nombre:'Centro ficticio'}}];
@@ -71,4 +71,11 @@ test('HTTP DELETE uses observed path, no body and never retries on network error
   mode=0;await assert.rejects(c.deleteArticle(101));assert.equal(calls,3);
   assert.throws(()=>c.deleteArticle(-1));assert.equal(calls,3);
  }finally{await new Promise(r=>upstream.close(r));}
+});
+
+test('real zero-stock DTO: all warehouses, stable ordering, reject nonzero or missing counters',async()=>{
+ const e=fixture();e.ctrl.stock.push({...e.ctrl.stock[0],idTienda:1});const a=await e.approve();e.ctrl.stock.reverse();assert.equal((await e.call(a)).estado,'eliminado_verificado');
+ for(const field of ['existencias','reservas','pedidas','roturas','numVentasYear','numComprasYear','numVentasTotal','numComprasTotal','disponibles','stockMin']){
+ const t=fixture();t.ctrl.stock[0][field]=1;assert.ok((await t.call({})).error);delete t.ctrl.stock[0][field];assert.ok((await t.call({})).error);assert.equal(t.ctrl.calls,0);}
+ for(const mutate of [s=>s.splice(0),s=>s.push({...s[0]}),s=>s[0].fechaUltimaVenta='2026-01-01',s=>s[0].idTienda=99]){const t=fixture();mutate(t.ctrl.stock);assert.ok((await t.call({})).error);assert.equal(t.ctrl.calls,0);}
 });
