@@ -96,3 +96,24 @@ test('catalogue writes are restricted to authenticated allowlisted tenants with 
     keys.forEach((k,i)=>old[i]===undefined?delete process.env[k]:process.env[k]=old[i]);
   }
 });
+
+test('article delete requires independent opt-in, exact tenant and OAuth write consent',async()=>{
+  const keys=['WORK_ENABLE_CATALOG_WRITES','WORK_CATALOG_ALLOWED_TENANTS','WORK_ENABLE_ARTICLE_DELETE','WORK_ARTICLE_DELETE_ALLOWED_TENANTS'];
+  const old=keys.map(k=>process.env[k]);const clients=[];
+  try{
+    process.env.WORK_ENABLE_CATALOG_WRITES='true';
+    process.env.WORK_CATALOG_ALLOWED_TENANTS='CAT-TEST,CAT-OTHER';
+    process.env.WORK_ENABLE_ARTICLE_DELETE='true';
+    process.env.WORK_ARTICLE_DELETE_ALLOWED_TENANTS='CAT-TEST';
+    for(const [tenant,consent,expected] of [['CAT-TEST',true,true],['CAT-OTHER',true,false],['CAT-TEST',false,false]]){
+      const token=await (await exchange(await authorize(tenant,read+' '+write,consent))).json();
+      const c=await connect(token.access_token);clients.push(c);
+      const tool=(await c.listTools()).tools.find(t=>t.name==='ark_eliminar_articulo');
+      assert.equal(Boolean(tool),expected);
+      if(tool){assert.equal(tool.annotations.readOnlyHint,false);assert.equal(tool.annotations.destructiveHint,true);}
+      else assert.equal((await c.callTool({name:'ark_eliminar_articulo',arguments:{idArticulo:101,idTerminal:1}})).isError,true);
+    }
+    process.env.WORK_ENABLE_ARTICLE_DELETE='false';
+    assert.ok(!(await clients[0].listTools()).tools.some(t=>t.name==='ark_eliminar_articulo'));
+  }finally{for(const c of clients)await c.close();keys.forEach((k,i)=>old[i]===undefined?delete process.env[k]:process.env[k]=old[i]);}
+});
