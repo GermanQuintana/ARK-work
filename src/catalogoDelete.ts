@@ -45,15 +45,28 @@ export function registerArticleDelete(server:McpServer,client:ArkClient,identity
       if(!checks)throw new Error('Artículo fuera del alcance seguro de prueba');
       const purchases=await client.get('/articulos/findComprasProveedorArticulo',{idArticulo:a.idArticulo});
       const stock=await client.get('/existenciasArticulos/findExistenciasArticulo',{idArticulo:a.idArticulo});
-      // Until the stock DTO is validated, only an explicit empty array is accepted.
-      if(!Array.isArray(purchases)||purchases.length!==0||!Array.isArray(stock)||stock.length!==0)
-        throw new Error('Existencias o compras presentes o no verificables');
-      const snapshot={identity,tiendaId:tienda.id,terminal:a.idTerminal,id:raw.id,codigo:raw.codigo,descripcion:raw.descripcion,version:raw.version,versionTarifa:tarifa.version,observaciones:raw.observaciones,stock,purchases};
+      // Observed in ARK: even an unused article has a zero-valued row per store.
+      // Require every observed quantity and historical counter explicitly zero.
+      const zeroFields=['stockMin','existencias','reservas','pedidas','roturas','numVentasYear','numComprasYear','numVentasTotal','numComprasTotal','disponibles'];
+      if(!Array.isArray(purchases)||purchases.length!==0||!Array.isArray(stock)||stock.length===0)
+        throw new Error('Existencias o compras no verificables');
+      const stores=new Set<number>();
+      const stockVerified=stock.map(value=>{
+        const row=obj(value);
+        if(typeof row.idTienda!=='number'||!Number.isSafeInteger(row.idTienda)||row.idTienda<=0||stores.has(row.idTienda)||
+          !zeroFields.every(k=>row[k]===0)||row.fechaUltimaVenta!==null||row.fechaUltimaCompra!==null||
+          row.numeroLote!==null||row.fechaCaducidad!==null)
+          throw new Error('Historial, existencias o formato de almacén no verificable');
+        stores.add(row.idTienda);
+        return {idTienda:row.idTienda,...Object.fromEntries(zeroFields.map(k=>[k,row[k]])),fechaUltimaVenta:row.fechaUltimaVenta,fechaUltimaCompra:row.fechaUltimaCompra};
+      }).sort((a,b)=>a.idTienda-b.idTienda);
+      if(!stores.has(tienda.id as number))throw new Error('No figura el almacén del centro seleccionado');
+      const snapshot={identity,tiendaId:tienda.id,terminal:a.idTerminal,id:raw.id,codigo:raw.codigo,descripcion:raw.descripcion,version:raw.version,versionTarifa:tarifa.version,observaciones:raw.observaciones,stock:stockVerified,purchases};
       return {centro:tienda.nombre,huella:createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'),articulo:{id:raw.id,codigo:raw.codigo,descripcion:raw.descripcion,version:raw.version}};
     }
     let p:Awaited<ReturnType<typeof inspect>>;
     try{p=await inspect();}catch(e){return fail(e instanceof ArkError?safe(e):'El artículo no cumple los requisitos restrictivos o las consultas no acreditan un estado seguro. No se ha eliminado nada.');}
-    if(!a.confirmar)return ok({vistaPrevia:true,eliminado:false,centro:p.centro,huellaEsperada:p.huella,articulo:p.articulo,alcance:'Catálogo compartido de empresa',advertencia:'Compras y existencias consultadas vacías; el historial completo no está acreditado. Revisar manualmente facturación, movimientos y otras dependencias antes de confirmar.'});
+    if(!a.confirmar)return ok({vistaPrevia:true,eliminado:false,centro:p.centro,huellaEsperada:p.huella,articulo:p.articulo,alcance:'Catálogo compartido de empresa',advertencia:'Compras consultadas vacías; todos los registros de almacén devuelven cantidades y contadores de compras/ventas cero. El historial completo no está acreditado. Revisar manualmente facturación, movimientos y otras dependencias antes de confirmar.'});
     if(a.centroEsperado!==p.centro||a.huellaEsperada!==p.huella||a.historialRevisadoSinDependencias!==true)return fail('Requiere vista previa vigente, centro, huella y confirmación expresa de revisión manual del historial.');
     try{
       await client.deleteArticle(a.idArticulo);
