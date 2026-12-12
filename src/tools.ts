@@ -1,4 +1,4 @@
-// Registry adapted from GermanQuintana/ark-vet 0.5.0; request-scoped credentials.
+// Registry adapted from GermanQuintana/ark-vet 0.5.1; request-scoped credentials.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { ArkClient, ArkError, arkErrorMessage, type ArkConfig } from './arkClient.js';
