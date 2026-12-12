@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ArkClient, ArkError, arkErrorMessage, type ArkConfig } from './arkClient.js';
 import { construirCompra, type EntradaCompra } from './compra.js';
 import { registerExtendedTools, EXTENDED_WRITE_TOOLS } from './extendedTools.js';
+import { registerArticleDelete, deleteAllowed } from './catalogoDelete.js';
 import { registerCatalogoTools } from './catalogoTools.js';
 import { registerCatalogoWriteTools, CATALOGO_WRITE_TOOLS } from './catalogoWrite.js';
 
@@ -30,6 +31,7 @@ const server = new McpServer(
 );
 
 const WRITE_TOOLS = new Set([
+  'ark_eliminar_articulo',
   ...EXTENDED_WRITE_TOOLS,
   ...CATALOGO_WRITE_TOOLS,
   "ark_enviar_recordatorios_email",
@@ -1634,5 +1636,7 @@ registerCatalogoTools(server, client);
 // Extra opt-in until the observed client contract passes authorized staging tests.
 if (catalogWritesAllowed(config.tenant, allowWrites))
   registerCatalogoWriteTools(server, client, { tenant: config.tenant, username: config.username });
+if (deleteAllowed(config.tenant, catalogWritesAllowed(config.tenant, allowWrites)))
+  registerArticleDelete(server, client, { tenant: config.tenant, username: config.username });
 return server;
 }
