@@ -192,6 +192,12 @@ export class ArkClient {
     return this.raw("POST", path, { body, query });
   }
 
+  // Destructive requests are never automatically repeated, including on 401.
+  deleteArticle(id: number): Promise<unknown> {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("ID inválido");
+    return this.raw("DELETE", "/articulos/" + id, {}, false);
+  }
+
   put(path: string, body: unknown, query?: Query): Promise<unknown> {
     return this.raw("PUT", path, { body, query });
   }
